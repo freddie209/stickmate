@@ -18,7 +18,7 @@ func printTrack(_ t: LibraryTrack) {
     let bpm = t.bpm.map { String(format: "%6.2f", $0) } ?? "   —  "
     let key = t.key?.camelot.padding(toLength: 3, withPad: " ", startingAt: 0) ?? " — "
     let q = (t.quality?.badge ?? "—").padding(toLength: 18, withPad: " ", startingAt: 0)
-    print("\(bpm)  \(key)  \(q)  \(t.artist) – \(t.title)   [\(t.status.label)]")
+    print("\(bpm)  \(key)  \(q)  \(t.artist) – \(t.title)   [\(t.status.label)]" + (t.note.map { "  ⚠️ \($0)" } ?? ""))
 }
 
 switch args.first {

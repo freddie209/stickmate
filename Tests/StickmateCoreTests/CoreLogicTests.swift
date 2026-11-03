@@ -136,3 +136,31 @@ struct DownloadCheckTests {
         #expect(DownloadCheck.verify(expectedSeconds: 7200, actualSeconds: 7210) == .ok)
     }
 }
+
+struct FormatChooserTests {
+    func f(_ id: String, _ abr: Double?, pref: Int? = nil) -> SoundCloudFormat {
+        SoundCloudFormat(formatID: id, ext: id.contains("mp3") ? "mp3" : "m4a", acodec: id.contains("mp3") ? "mp3" : "aac",
+                         abr: abr, proto: "https", preference: pref)
+    }
+
+    @Test func previewsNeverChosen() {
+        // What SoundCloud gives a logged-out visitor for a Go+ track.
+        let formats = [f("hls_mp3_0_0_preview", 128, pref: -10), f("http_mp3_0_0_preview", 128, pref: -10)]
+        #expect(FormatChooser.choose(formats) == nil)
+    }
+
+    @Test func originalBeatsStreams() {
+        let formats = [f("http_mp3_1_0", 128), f("download", nil), f("hls_aac_256k", 256)]
+        #expect(FormatChooser.choose(formats)?.formatID == "download")
+    }
+
+    @Test func bestStreamWins() {
+        let formats = [f("http_mp3_1_0", 128), f("hls_aac_160k", 160), f("hls_aac_256k", 256), f("hls_opus_64", 64)]
+        #expect(FormatChooser.choose(formats)?.formatID == "hls_aac_256k")
+    }
+
+    @Test func fullStreamChosenOverPreview() {
+        let formats = [f("hls_aac_160k_preview", 160, pref: -10), f("http_mp3_1_0", 128)]
+        #expect(FormatChooser.choose(formats)?.formatID == "http_mp3_1_0")
+    }
+}

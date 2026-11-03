@@ -18,6 +18,11 @@ public struct SoundCloudFormat: Codable, Hashable, Sendable {
     public var acodec: String?
     public var abr: Double?
     public var proto: String?
+    /// yt-dlp's preference; SoundCloud previews get -10.
+    public var preference: Int? = nil
+
+    /// A 30-second Go+ preview clip. Never saved.
+    public var isPreview: Bool { formatID.lowercased().contains("preview") || (preference ?? 0) <= -10 }
 
     /// The uploader's own file ("download" format in yt-dlp).
     public var isOriginal: Bool { formatID == "download" }
@@ -67,6 +72,14 @@ public struct SoundCloudTrack: Codable, Hashable, Sendable {
     /// SoundCloud encrypts this track for in-app playback only. Stickmate never tries to get round that.
     public var drmProtected: Bool = false
 
+    /// SoundCloud only offers this account the 30-second preview (Go+ track, not signed in / no Go+).
+    public var previewOnly: Bool { !formats.isEmpty && formats.allSatisfy(\.isPreview) }
+
+    /// The uploader marked the upload itself as a snippet ("… snip", "… PREVIEW") — it may not be the full track.
+    public var uploaderMarkedSnippet: Bool {
+        title.range(of: #"\b(snip|snippet|preview|clip)\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
     /// A "free download" that goes via a gate (Hypeddit, ToneDen…) instead of SoundCloud itself.
     public var externalDownloadURL: URL? { ExternalDownloadFinder.find(in: [title, description ?? ""]) }
 
@@ -95,6 +108,7 @@ public enum ExternalDownloadFinder {
 /// Picks the best format: the uploader's original first, then the best stream.
 public enum FormatChooser {
     public static func choose(_ formats: [SoundCloudFormat]) -> SoundCloudFormat? {
+        let formats = formats.filter { !$0.isPreview }
         if let original = formats.first(where: \.isOriginal) { return original }
         // Streams. Prefer higher bitrate; at equal bitrate prefer AAC > MP3 > Opus (CDJs can't play Opus);
         // prefer progressive HTTP over HLS (one file, resumable).
@@ -152,7 +166,8 @@ extension SoundCloudTrack {
                              ext: $0["ext"] as? String,
                              acodec: $0["acodec"] as? String,
                              abr: ($0["abr"] as? Double) ?? ($0["abr"] as? Int).map(Double.init),
-                             proto: $0["protocol"] as? String)
+                             proto: $0["protocol"] as? String,
+                             preference: $0["preference"] as? Int)
         }
     }
 }

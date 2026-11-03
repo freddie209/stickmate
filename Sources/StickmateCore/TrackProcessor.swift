@@ -36,6 +36,8 @@ public struct LibraryTrack: Codable, Hashable, Sendable {
     public var file: String?              // path relative to the music folder
     public var status: TrackStatus
     public var externalDownloadURL: URL?
+    /// Things worth a look, e.g. "The uploader labelled this a snippet".
+    public var note: String? = nil
     public var updatedAt: Date
 }
 
@@ -84,7 +86,11 @@ public struct TrackProcessor: Sendable {
         let work = settings.workDirectory.appendingPathComponent("sc\(info.id)", isDirectory: true)
 
         guard let format = FormatChooser.choose(info.formats) else {
-            if let gate = info.externalDownloadURL {
+            if info.previewOnly {
+                // SoundCloud reports the preview's 30 s as the track length, so the length check
+                // can't catch this — we refuse preview formats up front instead.
+                track.status = .previewOnly
+            } else if let gate = info.externalDownloadURL {
                 track.status = .externalDownload(gate)
             } else if info.drmProtected {
                 track.status = .unavailable(TrackStatus.drmMessage)
@@ -144,6 +150,9 @@ public struct TrackProcessor: Sendable {
             track.file = "Tracks/" + name
             track.status = .downloaded
             track.updatedAt = Date()
+            if info.uploaderMarkedSnippet {
+                track.note = "The uploader labelled this a snippet/preview – it may not be the full track."
+            }
             return track
         } catch let e as StickmateError {
             track.status = Self.status(for: e)
