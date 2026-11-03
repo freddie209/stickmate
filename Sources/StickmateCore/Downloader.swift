@@ -15,7 +15,9 @@ public struct Downloader: Sendable {
 
     /// Processes every track of the playlist that isn't already in `skip` (already downloaded).
     public func run(playlist: SoundCloudPlaylist, skip: Set<String> = [],
-                    log: @escaping @Sendable (String) -> Void = { _ in }) async throws -> [String: LibraryTrack] {
+                    log: @escaping @Sendable (String) -> Void = { _ in },
+                    onStart: @escaping @Sendable (String) -> Void = { _ in },
+                    onResult: @escaping @Sendable (String, LibraryTrack) -> Void = { _, _ in }) async throws -> [String: LibraryTrack] {
         let todo = playlist.trackIDs.filter { !skip.contains($0) }
         var results: [String: LibraryTrack] = [:]
         try await withThrowingTaskGroup(of: (String, LibraryTrack).self) { group in
@@ -23,12 +25,13 @@ public struct Downloader: Sendable {
             func addNext() -> Bool {
                 guard let id = iterator.next() else { return false }
                 let url = playlist.trackURLs[id] ?? "https://api.soundcloud.com/tracks/\(id)"
-                group.addTask { (id, await processWithRetry(url: url, log: log)) }
+                group.addTask { onStart(id); return (id, await processWithRetry(url: url, log: log)) }
                 return true
             }
             for _ in 0..<maxParallel { if !addNext() { break } }
             while let (id, track) = try await group.next() {
                 results[id] = track
+                onResult(id, track)
                 log("  \(track.status == .downloaded ? "✓" : "✗") \(track.artist) – \(track.title): \(track.status.label)")
                 _ = addNext()
             }

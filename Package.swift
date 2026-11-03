@@ -40,6 +40,13 @@ let package = Package(
         ),
         .target(name: "StickmateAnalysis", dependencies: ["CAnalysis"]),
 
+        // The Mac app (SwiftUI). Packaged into Stickmate.app by scripts/make-app.sh.
+        .executableTarget(
+            name: "StickmateApp",
+            dependencies: ["StickmateCore"],
+            linkerSettings: [.linkedFramework("WebKit")]
+        ),
+
         // Command-line tool used for the Phase 0 spike and for debugging.
         .executableTarget(name: "StickmateCLI", dependencies: ["StickmateCore", "StickmateAnalysis"]),
 
