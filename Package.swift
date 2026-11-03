@@ -1,0 +1,59 @@
+// swift-tools-version: 6.0
+import PackageDescription
+
+let cltFrameworks = "/Library/Developer/CommandLineTools/Library/Developer/Frameworks"
+let cltLibs = "/Library/Developer/CommandLineTools/Library/Developer/usr/lib"
+
+let package = Package(
+    name: "Stickmate",
+    platforms: [.macOS(.v15)],
+    products: [
+        .library(name: "StickmateCore", targets: ["StickmateCore"]),
+        .executable(name: "stickmate", targets: ["StickmateCLI"]),
+    ],
+    targets: [
+        // Pure logic + SoundCloud + downloading + tagging. No UI.
+        .target(name: "StickmateCore", dependencies: ["StickmateAnalysis"], swiftSettings: [.unsafeFlags(["-enable-testing"])]),
+
+        // BPM (qm-dsp) + key (libkeyfinder) behind a tiny C interface.
+        .target(
+            name: "CAnalysis",
+            path: "Sources/CAnalysis",
+            exclude: ["keyfinder/LICENSE", "qm-dsp/COPYING"],
+            cSettings: [
+                .headerSearchPath("."),
+                .headerSearchPath("qm-dsp"),
+                .headerSearchPath("qm-dsp/ext/kissfft"),
+                .headerSearchPath("qm-dsp/ext/kissfft/tools"),
+                .define("kiss_fft_scalar", to: "double"),
+                .unsafeFlags(["-O3", "-w"]),
+            ],
+            cxxSettings: [
+                .headerSearchPath("."),
+                .headerSearchPath("qm-dsp"),
+                .headerSearchPath("qm-dsp/ext/kissfft"),
+                .headerSearchPath("qm-dsp/ext/kissfft/tools"),
+                .define("kiss_fft_scalar", to: "double"),
+                .unsafeFlags(["-O3", "-w"]),
+            ],
+            linkerSettings: [.linkedFramework("Accelerate")]
+        ),
+        .target(name: "StickmateAnalysis", dependencies: ["CAnalysis"]),
+
+        // Command-line tool used for the Phase 0 spike and for debugging.
+        .executableTarget(name: "StickmateCLI", dependencies: ["StickmateCore"]),
+
+        // Unit tests. Run with: swift run StickmateTests
+        // (An executable instead of a test target, so it works with only the Command Line Tools — no Xcode.)
+        .executableTarget(
+            name: "StickmateTests",
+            dependencies: ["StickmateCore"],
+            path: "Tests/StickmateCoreTests",
+            swiftSettings: [.unsafeFlags(["-F", cltFrameworks, "-enable-testing"])],
+            linkerSettings: [.unsafeFlags(["-F", cltFrameworks, "-framework", "Testing",
+                                           "-Xlinker", "-rpath", "-Xlinker", cltFrameworks,
+                                           "-Xlinker", "-rpath", "-Xlinker", cltLibs])]
+        ),
+    ],
+    cxxLanguageStandard: .cxx17
+)
