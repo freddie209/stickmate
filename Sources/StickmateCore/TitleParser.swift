@@ -101,6 +101,8 @@ public enum TitleParser {
         // "PREMIERE: ", "[Premiere] ", "Premiere | ", "FREE DL: "
         let pattern = #"^\s*[\[\(]?\s*(premiere|free\s*(dl|download)|exclusive|out\s*now|new)\s*[\]\)]?\s*[:|\-–]?\s+"#
         var r = s.replacingOccurrences(of: pattern, with: "", options: [.regularExpression, .caseInsensitive])
+        // Leading track numbers: "10 - Artist - Title", "03. Artist - Title"
+        r = r.replacingOccurrences(of: #"^\d{1,3}\s*(\.|-|–)\s+(?=.+\s[-–]\s)"#, with: "", options: .regularExpression)
         // Any ALL-CAPS tag word with a colon: "FAVTRACK: ", "TOP10: ", "HYPE: "
         r = r.replacingOccurrences(of: #"^[A-Z0-9+#!]{3,}\s*:\s+"#, with: "", options: .regularExpression)
         return r

@@ -52,6 +52,25 @@ case "render":  // debug: stickmate render <in> <out.mp3|.aiff|.m4a> [cover.jpg]
                            to: dst, sourceBits: info.bitsPerSample)
     print("source:", q.badge, "plan:", plan, "→", dst.lastPathComponent)
 
+case "find":   // stickmate find <soundcloud track url>  — candidates for a locked track
+    let info = try await client.track(url: args[1])
+    print("Looking for: \(info.parsed.artist) – \(info.parsed.title)  (\(Int(info.durationSeconds)) s)")
+    let (offered, rejected) = try await AltSourceFinder(client: client).search(for: info)
+    if offered.isEmpty { print("  No safe match found.") }
+    for (i, r) in offered.enumerated() {
+        let label = r.verdict == .strong ? "✅ strong" : { if case .possible(let why) = r.verdict { return "⚠️  \(why)" }; return "" }()
+        print("  [\(i + 1)] \(label)  \(Int(r.candidate.durationSeconds ?? 0)) s  \(r.candidate.title)  — \(r.candidate.channel)\n      \(r.candidate.url)")
+    }
+    if args.contains("-v") {
+        for r in rejected { if case .rejected(let why) = r.verdict { print("  ✗ \(why): \(r.candidate.title) (\(Int(r.candidate.durationSeconds ?? 0)) s)") } }
+    } else if !rejected.isEmpty { print("  (\(rejected.count) other results rejected — add -v to see why)") }
+
+case "use":    // stickmate use <soundcloud track url> <approved candidate url>
+    let info = try await client.track(url: args[1])
+    let cand = AltCandidate(source: args[2].contains("bandcamp") ? .bandcamp : .youtube, url: args[2],
+                            title: "", channel: "", durationSeconds: nil)
+    printTrack(await TrackProcessor(client: client).attach(candidate: cand, to: info))
+
 case "track":
     guard let url = args.dropFirst().first else { print("usage: stickmate track <url>"); exit(2) }
     let p = TrackProcessor(client: client)

@@ -3,7 +3,9 @@ import Foundation
 /// Where a file came from and how good it really is. Always describes the *source*,
 /// so a 128 kbps stream is never shown as anything better.
 public struct AudioQuality: Codable, Hashable, Sendable {
-    public enum Origin: String, Codable, Sendable { case original, stream, attached }
+    /// original = uploader's own file; stream = SoundCloud stream; attached = a file you added;
+    /// youtube/bandcamp = a copy you approved for a locked track ("find elsewhere").
+    public enum Origin: String, Codable, Sendable { case original, stream, attached, youtube, bandcamp }
     public enum Codec: String, Codable, Sendable { case wav, aiff, flac, alac, mp3, aac, opus, vorbis, other }
 
     public var origin: Origin
@@ -37,6 +39,8 @@ public struct AudioQuality: Codable, Hashable, Sendable {
         case .original: return "Original \(name)\(rate)"
         case .attached: return "Own \(name)\(rate)"
         case .stream: return "\(name)\(rate)"
+        case .youtube: return "YouTube \(name)\(rate)"
+        case .bandcamp: return "Bandcamp \(name)\(rate)"
         }
     }
 
