@@ -231,6 +231,21 @@ public enum TitleParser {
         return r
     }
 
+    /// Every bracketed group that looks like a version, in order.
+    static func allVersions(_ title: String) -> [String] {
+        let pattern = #"[\(\[]([^\)\]]+)[\)\]]"#
+        guard let re = try? NSRegularExpression(pattern: pattern) else { return [] }
+        return re.matches(in: title, range: NSRange(title.startIndex..., in: title)).compactMap {
+            Range($0.range(at: 1), in: title).map { String(title[$0]) }
+        }.filter { looksLikeVersion($0) && !$0.lowercased().hasPrefix("feat") }
+    }
+
+    /// "PurpleDiscoMachine" → "Purple Disco Machine" (for searching other sites).
+    public static func splitCamelCase(_ s: String) -> String {
+        guard !s.contains(" "), s.count > 6 else { return s }
+        return s.replacingOccurrences(of: #"(?<=[a-z])(?=[A-Z])"#, with: " ", options: .regularExpression)
+    }
+
     /// The last bracketed group that looks like a version, e.g. "X Remix".
     static func extractVersion(_ title: String) -> String? {
         let pattern = #"[\(\[]([^\)\]]+)[\)\]]"#

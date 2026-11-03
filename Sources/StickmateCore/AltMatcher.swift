@@ -51,6 +51,9 @@ public enum AltMatcher {
         "ai version", "8d audio", "remastered by", "pitched", "chipmunk", "daycore", "extended loop",
     ]
 
+    /// Labels that may only mean a different length cut, not a different recording.
+    static let softDifferences: Set<String> = ["edit"]
+
     /// Mix-type words. Everything else in a version is the remixer's name.
     static let mixTypeWords: Set<String> = [
         "remix", "rmx", "mix", "edit", "rework", "re", "work", "refunk", "flip", "bootleg", "version",
@@ -75,13 +78,25 @@ public enum AltMatcher {
         // 1. Different recordings (live, sped up, cover…) — unless that's what we want.
         let candText = normalize(c.title)
         let wantText = normalize(target.artist + " " + target.title)
+        var softNote: String?
         for w in differentRecording where contains(candText, w) && !contains(wantText, w) {
+            // "Edit" can just mean a shorter cut; if the length matches yours exactly, it's probably yours.
+            if softDifferences.contains(w), let d = c.durationSeconds, abs(d - target.durationSeconds) <= 2 {
+                softNote = "Labelled “\(w)” – but the length matches yours exactly"
+                continue
+            }
             return .rejected("It's a “\(w)” version")
         }
 
         // 2. Same mix?
         let wantMix = mixSignature(want.version)
-        let candMix = mixSignature(parsed.version)
+        var candMix = mixSignature(parsed.version)
+        if softNote != nil, wantMix.remixer.isEmpty == false, candMix.remixer.isEmpty {
+            // "(Mousse T's Feel Love Mix) (Edit)": the last bracket is "Edit"; use the remix bracket instead.
+            let brackets = TitleParser.allVersions(parsed.title)
+            if let named = brackets.first(where: { !mixSignature($0).remixer.isEmpty }) { candMix = mixSignature(named) }
+        }
+        if softNote != nil { candMix.kind = wantMix.kind }
         if wantMix.remixer != candMix.remixer {
             switch (wantMix.remixer.isEmpty, candMix.remixer.isEmpty) {
             case (true, false): return .rejected("It's a remix (\(parsed.version ?? "")), you want the original")
@@ -96,8 +111,15 @@ public enum AltMatcher {
         // 3. Same song and artist?
         let titleScore = similarity(baseTitle(parsed.title), baseTitle(want.title))
         guard titleScore >= 0.85 else { return .rejected("Different title") }
-        let artistScore = max(similarity(parsed.artist, want.artist), similarity(channel, want.artist),
+        var artistScore = max(similarity(parsed.artist, want.artist), similarity(channel, want.artist),
                               tokenContainment(want.artist, in: parsed.artist + " " + channel))
+        // "PurpleDiscoMachine" = "Purple Disco Machine"
+        let squash = { (x: String) in normalize(x).replacingOccurrences(of: " ", with: "") }
+        if !squash(want.artist).isEmpty,
+           squash(parsed.artist).contains(squash(want.artist)) || squash(channel).contains(squash(want.artist))
+            || squash(want.artist).contains(squash(channel)) && squash(channel).count >= 5 {
+            artistScore = 1
+        }
         // 4. Same length?
         guard let d = c.durationSeconds, d > 0 else {
             return artistScore >= 0.6 ? .possible("Length unknown – check it") : .rejected("Different artist")
@@ -119,6 +141,7 @@ public enum AltMatcher {
             return .possible("Labelled \(parsed.version ?? "original") – length is close but check it")
         }
         if diff > strongTolerance { return .possible(String(format: "Length differs by %.0f s", diff)) }
+        if let softNote { return .possible(softNote) }
         return .strong
     }
 

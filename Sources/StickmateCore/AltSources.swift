@@ -16,16 +16,14 @@ public struct AltSourceFinder: Sendable {
     public func search(for track: SoundCloudTrack, limit: Int = 10) async throws -> (offered: [Result], rejected: [Result]) {
         let parsed = track.parsed
         let target = AltMatcher.Target(artist: parsed.artist, title: parsed.title, durationSeconds: track.durationSeconds)
-        let query = "\(parsed.artist) \(parsed.title)"
-        let out = try await client.ytdlp(["-J", "--flat-playlist", "ytsearch\(limit):\(query)"])
-        guard let obj = try JSONSerialization.jsonObject(with: out.stdout) as? [String: Any] else {
-            throw StickmateError.badResponse("YouTube search wasn't JSON")
-        }
-        let cands: [AltCandidate] = (obj["entries"] as? [[String: Any]] ?? []).compactMap { e in
-            guard let id = e["id"] as? String, let title = e["title"] as? String else { return nil }
-            return AltCandidate(source: .youtube, url: e["url"] as? String ?? "https://www.youtube.com/watch?v=\(id)",
-                                title: title, channel: e["channel"] as? String ?? e["uploader"] as? String ?? "",
-                                durationSeconds: (e["duration"] as? Double) ?? (e["duration"] as? Int).map(Double.init))
+        let artistQ = TitleParser.splitCamelCase(parsed.artist)
+        var cands = try await youtubeSearch("\(artistQ) \(parsed.title)", limit: limit)
+        if cands.count < 3 {
+            // Some words in mix names make YouTube return nothing; try the plain song title too.
+            let plain = AltMatcher.baseTitle(parsed.title)
+            let more = try await youtubeSearch("\(artistQ) \(plain)", limit: limit)
+            let seen = Set(cands.map(\.url))
+            cands += more.filter { !seen.contains($0.url) }
         }
         let judged = cands.map { Result(candidate: $0, verdict: AltMatcher.judge($0, target: target)) }
         let offered = judged.filter { $0.verdict.isOffered }.sorted { a, b in
@@ -35,6 +33,21 @@ public struct AltSourceFinder: Sendable {
                  < abs((b.candidate.durationSeconds ?? 9e9) - target.durationSeconds)
         }
         return (offered, judged.filter { !$0.verdict.isOffered })
+    }
+}
+
+extension AltSourceFinder {
+    func youtubeSearch(_ query: String, limit: Int) async throws -> [AltCandidate] {
+        let out = try await client.ytdlp(["-J", "--flat-playlist", "ytsearch\(limit):\(query)"])
+        guard let obj = try JSONSerialization.jsonObject(with: out.stdout) as? [String: Any] else {
+            throw StickmateError.badResponse("YouTube search wasn't JSON")
+        }
+        return (obj["entries"] as? [[String: Any]] ?? []).compactMap { e in
+            guard let id = e["id"] as? String, let title = e["title"] as? String else { return nil }
+            return AltCandidate(source: .youtube, url: e["url"] as? String ?? "https://www.youtube.com/watch?v=\(id)",
+                                title: title, channel: e["channel"] as? String ?? e["uploader"] as? String ?? "",
+                                durationSeconds: (e["duration"] as? Double) ?? (e["duration"] as? Int).map(Double.init))
+        }
     }
 }
 

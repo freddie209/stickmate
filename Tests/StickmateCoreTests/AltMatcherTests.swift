@@ -110,4 +110,24 @@ struct AltMatcherRealWorldTests {
         let t = AltMatcher.Target(artist: "Junior Jack", title: "Stupidisco (David Penn Remix)", durationSeconds: 191)
         #expect(AltMatcher.judge(yt("Junior Jack - Stupidisco (David Penn Remix) LIVE", "x", 191), target: t) == .rejected("It's a “live” version"))
     }
+
+    @Test func squashedArtistNamesMatch() {
+        let t = AltMatcher.Target(artist: "PurpleDiscoMachine", title: "Body Funk (Edit)", durationSeconds: 154)
+        #expect(AltMatcher.judge(yt("Body Funk (Edit)", "Purple Disco Machine", 154), target: t) == .strong)
+    }
+
+    @Test func editLabelOfferedOnlyWhenLengthMatchesExactly() {
+        let t = AltMatcher.Target(artist: "Moloko", title: "Sing It Back (Mousse T's Feel Love Mix)", durationSeconds: 364)
+        #expect(AltMatcher.judge(yt("Sing It Back (Mousse T's Feel Love Mix) (Edit)", "Moloko - Topic", 365), target: t)
+                == .possible("Labelled “edit” – but the length matches yours exactly"))
+        #expect(!AltMatcher.judge(yt("Sing It Back (Mousse T's Feel Love Mix) (Edit)", "Moloko - Topic", 300), target: t).isOffered)
+        // Live stays rejected even at the same length.
+        #expect(!AltMatcher.judge(yt("Moloko - Sing It Back (Mousse T's Feel Love Mix) LIVE", "x", 364), target: t).isOffered)
+    }
+
+    @Test func camelCaseSplitForSearch() {
+        #expect(TitleParser.splitCamelCase("PurpleDiscoMachine") == "Purple Disco Machine")
+        #expect(TitleParser.splitCamelCase("Fatboy Slim") == "Fatboy Slim")
+        #expect(TitleParser.splitCamelCase("deadmau5") == "deadmau5")
+    }
 }
