@@ -41,7 +41,7 @@ let package = Package(
         .target(name: "StickmateAnalysis", dependencies: ["CAnalysis"]),
 
         // Command-line tool used for the Phase 0 spike and for debugging.
-        .executableTarget(name: "StickmateCLI", dependencies: ["StickmateCore"]),
+        .executableTarget(name: "StickmateCLI", dependencies: ["StickmateCore", "StickmateAnalysis"]),
 
         // Unit tests. Run with: swift run StickmateTests
         // (An executable instead of a test target, so it works with only the Command Line Tools — no Xcode.)

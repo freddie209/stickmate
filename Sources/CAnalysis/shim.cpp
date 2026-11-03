@@ -78,25 +78,33 @@ void fitGrid(const std::vector<double> &beats, double &bpm, double &firstBeat) {
     for (size_t i = 1; i < beats.size(); i++) gaps.push_back(beats[i] - beats[i - 1]);
     std::vector<double> sorted = gaps;
     std::nth_element(sorted.begin(), sorted.begin() + sorted.size() / 2, sorted.end());
-    double period = sorted[sorted.size() / 2];
-    if (period <= 0) return;
+    double median = sorted[sorted.size() / 2];
+    if (median <= 0) return;
 
-    // Least-squares fit of beat time = first + n * period, using only beats that sit on the grid.
-    double sumN = 0, sumT = 0, sumNN = 0, sumNT = 0; int used = 0;
+    // Beat times are quantised to the analysis hop (~11.6 ms), so single gaps jitter between two
+    // values. The mean of the "normal" gaps (within 15% of the median) is a far better estimate.
+    double sum = 0; int count = 0;
+    for (double g : gaps) if (std::fabs(g - median) < median * 0.15) { sum += g; count++; }
+    double period = count > 0 ? sum / count : median;
     double origin = beats[0];
-    for (double t : beats) {
-        double n = std::round((t - origin) / period);
-        double predicted = origin + n * period;
-        if (std::fabs(t - predicted) > period * 0.25) continue;
-        sumN += n; sumT += t; sumNN += n * n; sumNT += n * t; used++;
-    }
-    if (used >= 8) {
-        double denom = used * sumNN - sumN * sumN;
-        if (denom != 0) {
-            double slope = (used * sumNT - sumN * sumT) / denom;
-            double intercept = (sumT - slope * sumN) / used;
-            if (slope > 0) { period = slope; origin = intercept; }
+
+    // Least-squares fit of beat time = origin + n * period, using only beats that sit on the grid.
+    // Two passes: the second uses the refined period, so beat numbering stays right on long tracks.
+    for (int pass = 0; pass < 2; pass++) {
+        double sumN = 0, sumT = 0, sumNN = 0, sumNT = 0; int used = 0;
+        for (double t : beats) {
+            double n = std::round((t - origin) / period);
+            double predicted = origin + n * period;
+            if (std::fabs(t - predicted) > period * 0.2) continue;
+            sumN += n; sumT += t; sumNN += n * n; sumNT += n * t; used++;
         }
+        if (used < 8) break;
+        double denom = used * sumNN - sumN * sumN;
+        if (denom == 0) break;
+        double slope = (used * sumNT - sumN * sumT) / denom;
+        double intercept = (sumT - slope * sumN) / used;
+        if (slope <= 0 || std::fabs(slope - period) > period * 0.05) break;
+        period = slope; origin = intercept;
     }
 
     bpm = 60.0 / period;

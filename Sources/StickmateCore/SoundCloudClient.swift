@@ -1,0 +1,104 @@
+import Foundation
+
+/// Talks to SoundCloud through yt-dlp. yt-dlp is maintained by a large community and updated
+/// quickly when SoundCloud changes, and Stickmate can update it in-app.
+public struct SoundCloudClient: Sendable {
+    public var tools: ToolLocator
+    /// SoundCloud session token from the in-app sign-in (stored in the Keychain). nil = signed out.
+    public var oauthToken: String?
+
+    public init(tools: ToolLocator = ToolLocator(), oauthToken: String? = nil) {
+        self.tools = tools
+        self.oauthToken = oauthToken
+    }
+
+    /// Reads a playlist's tracks, in order. Fast: doesn't fetch each track's details.
+    public func playlist(url: String) async throws -> SoundCloudPlaylist {
+        let out = try await ytdlp(["-J", "--flat-playlist", url])
+        return try SoundCloudPlaylist(ytdlpJSON: out.stdout)
+    }
+
+    /// Full details for one exact track, including which formats this account can get.
+    public func track(url: String) async throws -> SoundCloudTrack {
+        let out = try await ytdlp(["-J", "--no-playlist", url])
+        return try SoundCloudTrack(ytdlpJSON: out.stdout)
+    }
+
+    /// Downloads exactly this format of exactly this track. Returns the downloaded file.
+    /// Resumes partial downloads left in `folder` from a previous attempt.
+    public func download(track: SoundCloudTrack, format: SoundCloudFormat, into folder: URL) async throws -> URL {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let template = folder.appendingPathComponent("sc\(track.id).%(ext)s").path
+        let out = try await ytdlp([
+            "--no-playlist", "-f", format.formatID,
+            "--continue", "--no-part", "--retries", "5", "--fragment-retries", "10",
+            "--no-mtime", "--no-post-overwrites",
+            "-o", template, "--print", "after_move:%(id)s\t%(filepath)s",
+            track.url.isEmpty ? "https://api.soundcloud.com/tracks/\(track.id)" : track.url,
+        ])
+        let line = String(decoding: out.stdout, as: UTF8.self)
+            .split(separator: "\n").last.map(String.init) ?? ""
+        let parts = line.split(separator: "\t", maxSplits: 1).map(String.init)
+        guard parts.count == 2 else { throw StickmateError.badResponse("yt-dlp didn't report the file it saved") }
+        // Guard against any redirect to a different track.
+        guard parts[0] == track.id else {
+            try? FileManager.default.removeItem(atPath: parts[1])
+            throw StickmateError.trackUnavailable("SoundCloud returned a different track (\(parts[0])) — skipped, nothing substituted.")
+        }
+        return URL(fileURLWithPath: parts[1])
+    }
+
+    public func ytdlpVersion() async throws -> String {
+        let out = try await ProcessRunner.run(try tools.url(for: .ytdlp), ["--version"])
+        return String(decoding: out.stdout, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    // MARK: -
+
+    /// Runs yt-dlp. The token goes in a private temporary config file (never on the command
+    /// line, where other programs could see it).
+    func ytdlp(_ args: [String]) async throws -> ProcessRunner.Output {
+        let exe = try tools.url(for: .ytdlp)
+        var base = ["--ignore-config", "--no-warnings", "--no-progress", "--socket-timeout", "30"]
+        if let ffmpeg = try? tools.url(for: .ffmpeg) {
+            base += ["--ffmpeg-location", ffmpeg.deletingLastPathComponent().path]
+        }
+        var configFile: URL?
+        if let token = oauthToken, !token.isEmpty {
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("stickmate-\(UUID().uuidString).conf")
+            let contents = "--username oauth\n--password \"\(token)\"\n"
+            FileManager.default.createFile(atPath: url.path, contents: Data(contents.utf8),
+                                           attributes: [.posixPermissions: 0o600])
+            configFile = url
+            base += ["--config-locations", url.path]
+        }
+        defer { if let configFile { try? FileManager.default.removeItem(at: configFile) } }
+        do {
+            return try await ProcessRunner.run(exe, base + args)
+        } catch StickmateError.processFailed(_, let code, let message) {
+            throw Self.friendly(code: code, message: message)
+        }
+    }
+
+    /// Turns yt-dlp's errors into something a DJ can act on.
+    static func friendly(code: Int32, message: String) -> StickmateError {
+        let m = message.lowercased()
+        if m.contains("404") || m.contains("not found") || m.contains("unable to download json") && m.contains("404") {
+            return .trackUnavailable("This track has been deleted or made private on SoundCloud.")
+        }
+        if m.contains("geo") || m.contains("not available in your country") {
+            return .trackUnavailable("This track is blocked in your country.")
+        }
+        if m.contains("drm") {
+            return .trackUnavailable("This track is DRM-protected (usually a Go+ label release) and can't be downloaded.")
+        }
+        if m.contains("401") || m.contains("unauthorized") || m.contains("login") && m.contains("invalid") {
+            return .notSignedIn
+        }
+        if m.contains("timed out") || m.contains("network") || m.contains("connection") {
+            return .trackUnavailable("Couldn't reach SoundCloud. Check your internet connection — Stickmate will retry.")
+        }
+        return .processFailed(tool: "yt-dlp", code: code,
+                              message: message + " — If this keeps happening, try Settings → Helpers → Update yt-dlp.")
+    }
+}
