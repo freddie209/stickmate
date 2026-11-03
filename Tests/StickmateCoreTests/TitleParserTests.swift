@@ -104,3 +104,56 @@ struct TitleParserTests {
         #expect(p("Artist - Track").version == nil)
     }
 }
+
+/// Real titles from the "Disco House" playlist (Phase 0 run).
+struct RealWorldTitleTests {
+    func p(_ t: String, _ up: String = "Some Uploader") -> ParsedTitle {
+        TitleParser.parse(title: t, uploader: up)
+    }
+
+    @Test func allCapsPrefixRemoved() {
+        let r = p("FAVTRACK: Purple Disco Machine - In My Arms")
+        #expect(r == ParsedTitle(artist: "Purple Disco Machine", title: "In My Arms"))
+    }
+
+    @Test func chartBraggingRemoved() {
+        let r = p("Disko Junkie - I Like To Party (Radio Mix) **No.1 Beatport Nu Disco Chart")
+        #expect(r.title == "I Like To Party (Radio Mix)")
+        #expect(r.version == "Radio Mix")
+    }
+
+    @Test func trailingSnipAndPreviewRemoved() {
+        #expect(p("Parov Stelar - The Snake (Alle Farben remix) snip").title == "The Snake (Alle Farben remix)")
+        #expect(p("Rough Traders X Marvin Aloys - Get Down Tonight ( 5&Dime Edit ) PREVIEW").title
+                == "Get Down Tonight (5&Dime Edit)")
+    }
+
+    @Test func labelUploadWithQuotedTitle() {
+        let r = p("Glitterbox Recordings - The Shapeshifters ‘Lola's Theme (VIP)’", "Glitterbox Recordings")
+        #expect(r.artist == "The Shapeshifters")
+        #expect(r.title == "Lola's Theme (VIP)")
+        #expect(r.version == "VIP")
+        let r2 = p("Defected - Artist \"Track Name (Extended Mix)\"", "Defected Records")
+        #expect(r2 == ParsedTitle(artist: "Artist", title: "Track Name (Extended Mix)", version: "Extended Mix"))
+    }
+
+    @Test func quotesInNormalTitleKept() {
+        // Apostrophes inside a title are not quotes.
+        #expect(p("Artist - Don't Stop 'Til You Get Enough").title == "Don't Stop 'Til You Get Enough")
+    }
+
+    @Test func untouchedGoodTitles() {
+        #expect(p("ABBA - Voulez Vous (Gee & Cemode's 2022 Refunk)").title == "Voulez Vous (Gee & Cemode's 2022 Refunk)")
+        #expect(p("Masove & Milcon - Gimme! Gimme! Gimme! (A Man After Midnight) [Techno Version]").version == "Techno Version")
+    }
+
+    @Test func quotedTitleWithoutSeparator() {
+        let r = p("The Shapeshifters ‘Lola's Theme (VIP)’", "Glitterbox Recordings")
+        #expect(r == ParsedTitle(artist: "The Shapeshifters", title: "Lola's Theme (VIP)", version: "VIP"))
+    }
+
+    @Test func officialRemovedFromUploader() {
+        #expect(p("Catgroove (Club Version)", "Parov Stelar (official)").artist == "Parov Stelar")
+        #expect(p("Track", "Some Artist Official").artist == "Some Artist")
+    }
+}

@@ -20,8 +20,11 @@ public struct SoundCloudClient: Sendable {
 
     /// Full details for one exact track, including which formats this account can get.
     public func track(url: String) async throws -> SoundCloudTrack {
-        let out = try await ytdlp(["-J", "--no-playlist", url])
-        return try SoundCloudTrack(ytdlpJSON: out.stdout)
+        // --ignore-no-formats-error: still get title/artist for tracks we can't download (DRM etc.).
+        let out = try await ytdlp(["-J", "--no-playlist", "--ignore-no-formats-error", url])
+        var t = try SoundCloudTrack(ytdlpJSON: out.stdout)
+        t.drmProtected = out.stderr.lowercased().contains("drm")
+        return t
     }
 
     /// Downloads exactly this format of exactly this track. Returns the downloaded file.
@@ -59,7 +62,7 @@ public struct SoundCloudClient: Sendable {
     /// line, where other programs could see it).
     func ytdlp(_ args: [String]) async throws -> ProcessRunner.Output {
         let exe = try tools.url(for: .ytdlp)
-        var base = ["--ignore-config", "--no-warnings", "--no-progress", "--socket-timeout", "30"]
+        var base = ["--ignore-config", "--no-progress", "--socket-timeout", "30"]
         if let ffmpeg = try? tools.url(for: .ffmpeg) {
             base += ["--ffmpeg-location", ffmpeg.deletingLastPathComponent().path]
         }
@@ -90,7 +93,7 @@ public struct SoundCloudClient: Sendable {
             return .trackUnavailable("This track is blocked in your country.")
         }
         if m.contains("drm") {
-            return .trackUnavailable("This track is DRM-protected (usually a Go+ label release) and can't be downloaded.")
+            return .trackUnavailable(TrackStatus.drmMessage)
         }
         if m.contains("401") || m.contains("unauthorized") || m.contains("login") && m.contains("invalid") {
             return .notSignedIn

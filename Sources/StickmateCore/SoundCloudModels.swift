@@ -64,6 +64,8 @@ public struct SoundCloudTrack: Codable, Hashable, Sendable {
     public var artworkURL: String?
     public var description: String?
     public var formats: [SoundCloudFormat]
+    /// SoundCloud encrypts this track for in-app playback only. Stickmate never tries to get round that.
+    public var drmProtected: Bool = false
 
     /// A "free download" that goes via a gate (Hypeddit, ToneDen…) instead of SoundCloud itself.
     public var externalDownloadURL: URL? { ExternalDownloadFinder.find(in: [title, description ?? ""]) }

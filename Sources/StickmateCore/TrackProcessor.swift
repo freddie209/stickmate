@@ -8,6 +8,8 @@ public enum TrackStatus: Codable, Hashable, Sendable {
     case unavailable(String)             // deleted / private / geo-blocked / DRM
     case failed(String)                  // something went wrong; will retry
 
+    static let drmMessage = "Protected by the label (DRM) – can't be downloaded. Buy it to play it out."
+
     public var label: String {
         switch self {
         case .downloaded: "Downloaded"
@@ -82,8 +84,13 @@ public struct TrackProcessor: Sendable {
         let work = settings.workDirectory.appendingPathComponent("sc\(info.id)", isDirectory: true)
 
         guard let format = FormatChooser.choose(info.formats) else {
-            track.status = info.externalDownloadURL.map { .externalDownload($0) }
-                ?? .unavailable("SoundCloud offers no playable version of this track for your account.")
+            if let gate = info.externalDownloadURL {
+                track.status = .externalDownload(gate)
+            } else if info.drmProtected {
+                track.status = .unavailable(TrackStatus.drmMessage)
+            } else {
+                track.status = .unavailable("SoundCloud offers no playable version of this track for your account.")
+            }
             return track
         }
 

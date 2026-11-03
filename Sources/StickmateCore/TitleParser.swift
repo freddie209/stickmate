@@ -43,6 +43,8 @@ public enum TitleParser {
         t = stripPrefixes(t)
         t = stripPipeSuffix(t)
         t = removeJunkBrackets(t)
+        t = stripTrailingJunk(t)
+        t = tidyBrackets(t)
 
         var artist: String?
         var title = t
@@ -50,10 +52,19 @@ public enum TitleParser {
         if let (left, right) = splitArtistTitle(t) {
             artist = left
             title = right
+            // "Label - Artist ‘Title’": the quoted part is the title, the bit before it the artist.
+            if let (qa, qt) = splitQuotedTitle(right) {
+                artist = qa
+                title = qt
+            }
             // "Artist - Title - X Remix" → "Title (X Remix)"
-            if let (t2, v2) = splitArtistTitle(right), looksLikeVersion(v2), !t2.isEmpty {
+            else if let (t2, v2) = splitArtistTitle(right), looksLikeVersion(v2), !t2.isEmpty {
                 title = "\(t2) (\(v2))"
             }
+        } else if let (qa, qt) = splitQuotedTitle(t) {
+            // "Artist ‘Title’" uploaded by a label.
+            artist = qa
+            title = qt
         }
 
         title = removeJunkBrackets(title)
@@ -65,7 +76,9 @@ public enum TitleParser {
         } else if let p = publisherArtist?.trimmingCharacters(in: .whitespaces), !p.isEmpty {
             resolvedArtist = p
         } else {
-            resolvedArtist = cleanEdges(uploader)
+            resolvedArtist = cleanEdges(uploader
+                .replacingOccurrences(of: #"\s*[\(\[]?\b(official|officiel)\b[\)\]]?\s*$"#, with: "",
+                                      options: [.regularExpression, .caseInsensitive]))
         }
 
         // A dangling "Title feat. X" with no brackets: move feat into brackets for consistency.
@@ -87,7 +100,48 @@ public enum TitleParser {
     static func stripPrefixes(_ s: String) -> String {
         // "PREMIERE: ", "[Premiere] ", "Premiere | ", "FREE DL: "
         let pattern = #"^\s*[\[\(]?\s*(premiere|free\s*(dl|download)|exclusive|out\s*now|new)\s*[\]\)]?\s*[:|\-–]?\s+"#
-        return s.replacingOccurrences(of: pattern, with: "", options: [.regularExpression, .caseInsensitive])
+        var r = s.replacingOccurrences(of: pattern, with: "", options: [.regularExpression, .caseInsensitive])
+        // Any ALL-CAPS tag word with a colon: "FAVTRACK: ", "TOP10: ", "HYPE: "
+        r = r.replacingOccurrences(of: #"^[A-Z0-9+#!]{3,}\s*:\s+"#, with: "", options: .regularExpression)
+        return r
+    }
+
+    /// "… snip", "… PREVIEW", "… **No.1 Beatport Chart", "… OUT NOW" at the end of a title.
+    static func stripTrailingJunk(_ s: String) -> String {
+        var r = s
+        r = r.replacingOccurrences(of: #"\s*\*{2,}.*$"#, with: "", options: .regularExpression)
+        r = r.replacingOccurrences(of: #"\s*(#|no\.?\s*)\s*1\b[^()\[\]]*\bchart\b.*$"#, with: "",
+                                   options: [.regularExpression, .caseInsensitive])
+        let trailing = #"\s+(snip|snippet|preview|clip|out\s*now|free\s*(dl|download)|buy\s*=\s*free(\s*dl)?)\s*[!.]*$"#
+        var previous = ""
+        while previous != r {
+            previous = r
+            r = r.replacingOccurrences(of: trailing, with: "", options: [.regularExpression, .caseInsensitive])
+        }
+        return r
+    }
+
+    /// "( 5&Dime Edit )" → "(5&Dime Edit)"
+    static func tidyBrackets(_ s: String) -> String {
+        s.replacingOccurrences(of: #"([\(\[])\s+"#, with: "$1", options: .regularExpression)
+            .replacingOccurrences(of: #"\s+([\)\]])"#, with: "$1", options: .regularExpression)
+    }
+
+    /// "The Shapeshifters ‘Lola's Theme (VIP)’" → ("The Shapeshifters", "Lola's Theme (VIP)").
+    static func splitQuotedTitle(_ s: String) -> (String, String)? {
+        let pattern = #"^(.+?)\s+(?:‘(.+)’|“(.+)”|"(.+)"|'(.+)')$"#
+        guard let re = try? NSRegularExpression(pattern: pattern),
+              let m = re.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)),
+              let a = Range(m.range(at: 1), in: s) else { return nil }
+        for g in 2...5 {
+            if let r = Range(m.range(at: g), in: s) {
+                let artist = String(s[a]).trimmingCharacters(in: .whitespaces)
+                let title = String(s[r]).trimmingCharacters(in: .whitespaces)
+                guard !artist.isEmpty, !title.isEmpty else { return nil }
+                return (artist, title)
+            }
+        }
+        return nil
     }
 
     /// "Artist - Title | Free Download" → drops everything after a pipe if it's junk.
