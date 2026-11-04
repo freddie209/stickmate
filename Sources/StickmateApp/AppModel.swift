@@ -26,6 +26,7 @@ final class AppModel: ObservableObject {
     @Published var review: [(track: TrackRecord, matches: [MatchRecord])] = []
     @Published var approving = false
     @Published var previewing: String?
+    @Published var previewPlaying = false
     private var player: AVPlayer?
 
     // rekordbox
@@ -183,8 +184,10 @@ final class AppModel: ObservableObject {
         guard !approving else { return }
         approving = true
         stopPreview()
+        for item in review where item.matches.first?.strong == true { working.insert(item.track.id) }
         Task {
             let n = await engine.approveAllStrong()
+            for item in review { working.remove(item.track.id) }
             approving = false
             banner = n == 0 ? "No strong matches to approve." : "Saved \(n) track\(n == 1 ? "" : "s"). They're marked “From YouTube”."
             reload()
@@ -194,9 +197,12 @@ final class AppModel: ObservableObject {
     }
 
     func use(_ match: MatchRecord, for t: TrackRecord) {
+        guard !working.contains(t.id) else { return }      // already saving this one
         stopPreview()
+        working.insert(t.id)
         Task {
             try? await engine.attach(candidate: match.candidate, toTrack: t.id)
+            working.remove(t.id)
             reload()
             if review.isEmpty, selection == .review { selection = .needsAttention }
             scheduleRekordboxUpdate()
@@ -213,6 +219,7 @@ final class AppModel: ObservableObject {
                 guard previewing == match.url else { return }
                 player = AVPlayer(url: url)
                 player?.play()
+                previewPlaying = true
             } catch {
                 previewing = nil
                 banner = "Couldn't play a preview: \(friendly(error))"
@@ -224,6 +231,7 @@ final class AppModel: ObservableObject {
         player?.pause()
         player = nil
         previewing = nil
+        previewPlaying = false
     }
 
     // MARK: - Sign-in expired

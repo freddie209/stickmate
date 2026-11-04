@@ -61,14 +61,19 @@ struct ReviewRow: View {
             Button {
                 model.togglePreview(match)
             } label: {
-                Image(systemName: model.previewing == match.url ? "stop.fill" : "play.fill").frame(width: 16)
+                if model.previewing == match.url && !model.previewPlaying {
+                    ProgressView().controlSize(.mini).frame(width: 16)
+                } else {
+                    Image(systemName: model.previewing == match.url ? "stop.fill" : "play.fill").frame(width: 16)
+                }
             }
             .help("Listen to this copy (nothing is saved)")
             if others > 0 {
                 Button("Others…") { model.findElsewhereFor = track }.help("See the other matches")
             }
             if model.working.contains(track.id) {
-                ProgressView().controlSize(.small).frame(width: 70)
+                HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Saving…").font(.caption).foregroundStyle(.secondary) }
+                    .frame(width: 90)
             } else {
                 Button("Use This") { model.use(match, for: track) }.buttonStyle(.borderedProminent)
             }

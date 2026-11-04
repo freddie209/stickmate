@@ -149,9 +149,10 @@ public actor SyncEngine {
         guard let pending = try? store.pendingReview() else { return 0 }
         var n = 0
         for (t, m) in pending {
-            guard let best = m.first, best.strong else { continue }
+            guard let best = m.first, best.strong, !attaching.contains(t.id) else { continue }
             onChange(.working(trackID: t.id, true))
             try? await attach(candidate: best.candidate, toTrack: t.id)
+            onChange(.working(trackID: t.id, false))
             if (try? store.track(t.id))?.hasFile == true {
                 try? store.clearMatches(for: t.id)
                 n += 1
@@ -229,7 +230,13 @@ public actor SyncEngine {
     // MARK: Tracks
 
     /// Uses a copy from elsewhere that the user approved.
+    /// Tracks being saved right now — a second click on the same track is ignored.
+    var attaching: Set<String> = []
+
     public func attach(candidate: AltCandidate, toTrack id: String) async throws {
+        guard !attaching.contains(id) else { return }
+        attaching.insert(id)
+        defer { attaching.remove(id) }
         let info = try await fullInfo(id)
         let lt = await processor.attach(candidate: candidate, to: info)
         await Self.save(lt, store: store, settings: settings, onChange: onChange)
