@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 struct MainView: View {
     @EnvironmentObject var model: AppModel
+    @ObservedObject var usb = USBModel.shared
 
     var body: some View {
         NavigationSplitView {
@@ -23,7 +24,7 @@ struct MainView: View {
                     BannerView(text: banner) { model.banner = nil }
                 }
                 if case .usb(let id) = model.selection {
-                    if let v = USBModel.shared.volumes.first(where: { $0.id == id }) {
+                    if let v = usb.volumes.first(where: { $0.id == id }) {
                         USBView(volume: v)
                     } else {
                         Text("The stick was unplugged.").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -42,9 +43,13 @@ struct MainView: View {
             .toolbar { toolbar }
         }
         .onChange(of: model.selection) { model.reload() }
-        .onChange(of: USBModel.shared.volumes.map(\.id)) { old, new in
-            // A stick was just plugged in: show its screen.
+        .onChange(of: usb.volumes.map(\.id)) { old, new in
+            // A stick was just plugged in: show its screen. Unplugged: leave its screen.
             if let added = new.first(where: { !old.contains($0) }) { model.selection = .usb(added) }
+            if case .usb(let id) = model.selection, !new.contains(id) {
+                usb.step = .idle
+                model.selection = .allTracks
+            }
         }
         // Drop a SoundCloud link anywhere in the window to add the playlist.
         .onDrop(of: [.url, .plainText], isTargeted: nil) { providers in

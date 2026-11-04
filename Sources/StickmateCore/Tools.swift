@@ -16,6 +16,18 @@ public struct ToolLocator: Sendable {
         self.bundledBin = bundledBin
     }
 
+    /// yt-dlp needs updating when SoundCloud changes, and the copy inside the app can't change.
+    /// So on first run Stickmate copies it to Application Support, where "Update yt-dlp" works.
+    public func installUpdatableCopies() {
+        let fm = FileManager.default
+        let dest = supportBin.appendingPathComponent(Tool.ytdlp.rawValue)
+        guard !fm.isExecutableFile(atPath: dest.path), let bundledBin else { return }
+        let src = bundledBin.appendingPathComponent(Tool.ytdlp.rawValue)
+        guard fm.isExecutableFile(atPath: src.path) else { return }
+        try? fm.createDirectory(at: supportBin, withIntermediateDirectories: true)
+        try? fm.copyItem(at: src, to: dest)
+    }
+
     public func url(for tool: Tool) throws -> URL {
         var candidates: [URL] = [supportBin.appendingPathComponent(tool.rawValue)]
         if let bundledBin { candidates.append(bundledBin.appendingPathComponent(tool.rawValue)) }

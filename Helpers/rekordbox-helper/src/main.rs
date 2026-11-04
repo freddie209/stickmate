@@ -245,6 +245,22 @@ fn run(args: &[String]) -> Result<String> {
                 "trackCount": track_count, "playlists": playlists,
             }).to_string())
         }
+        Some("remove-empty-folder") => {
+            // Removes one EMPTY folder (e.g. a stray "Stickmate" folder). Refuses anything with contents.
+            let id = arg(args, "--id").ok_or_else(|| anyhow!("--id is required"))?;
+            let backup_dir = arg(args, "--backup-dir").ok_or_else(|| anyhow!("--backup-dir is required"))?;
+            if rbox::core::process::is_rekordbox_running() {
+                bail!("REKORDBOX_RUNNING: Quit rekordbox first.");
+            }
+            let path = db_path(args)?;
+            let (mut db, _) = open(args)?;
+            let p = db.get_playlist_by_id(&id)?.ok_or_else(|| anyhow!("No playlist with id {id}"))?;
+            if p.attribute != PlaylistType::Folder { bail!("{} isn't a folder — not removed", p.name); }
+            if !db.get_playlist_children(&id)?.is_empty() { bail!("Folder {} isn't empty — not removed", p.name); }
+            let b = backup(&path, Path::new(&backup_dir), 10)?;
+            db.delete_playlist(&id)?;
+            Ok(serde_json::json!({ "removed": p.name, "backup": b.display().to_string() }).to_string())
+        }
         Some("backup") => {
             let path = db_path(args)?;
             let dest = arg(args, "--dest").ok_or_else(|| anyhow!("--dest is required"))?;
@@ -342,7 +358,21 @@ fn apply(db: &mut MasterDb, plan: &Plan) -> Result<ApplyResult> {
     let by_id: HashMap<String, _> = all.iter().map(|p| (p.id.clone(), p.clone())).collect();
 
     // 1. Our root folder: reuse only if we own it and it's still a folder.
-    let root_id = match plan.root_folder_id.as_ref().and_then(|id| by_id.get(id)) {
+    // No record of it (e.g. Stickmate was reinstalled)? Reuse an existing top-level folder with our
+    // name rather than making a second one, and take over the playlists in it whose names we plan.
+    let mut plan_root = plan.root_folder_id.clone();
+    if plan_root.as_ref().and_then(|id| by_id.get(id)).is_none() {
+        if let Some(existing) = all.iter().find(|p| p.parent_id == ROOT && p.attribute == PlaylistType::Folder && p.name == plan.root_folder_name) {
+            owned.insert(existing.id.clone());
+            let planned: HashSet<&String> = plan.playlists.iter().map(|p| &p.name).collect();
+            for child in all.iter().filter(|c| c.parent_id == existing.id) {
+                if child.attribute == PlaylistType::List && planned.contains(&child.name) { owned.insert(child.id.clone()); }
+            }
+            res.warnings.push(format!("Reused the existing \"{}\" folder in rekordbox", existing.name));
+            plan_root = Some(existing.id.clone());
+        }
+    }
+    let root_id = match plan_root.as_ref().and_then(|id| by_id.get(id)) {
         Some(p) if owned.contains(&p.id) && p.attribute == PlaylistType::Folder => {
             if p.name != plan.root_folder_name {
                 db.rename_playlist(&p.id, plan.root_folder_name.clone())?;
@@ -389,6 +419,7 @@ fn apply(db: &mut MasterDb, plan: &Plan) -> Result<ApplyResult> {
             .rekordbox_id
             .as_ref()
             .and_then(|id| by_id.get(id))
+            .or_else(|| all.iter().find(|c| c.parent_id == root_id && c.name == p.name && owned.contains(&c.id)))
             .filter(|pl| owned.contains(&pl.id) && pl.attribute == PlaylistType::List && pl.parent_id == root_id);
         let pl_id = match existing {
             Some(pl) => {

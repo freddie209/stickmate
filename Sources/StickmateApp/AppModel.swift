@@ -81,6 +81,7 @@ final class AppModel: ObservableObject {
     }
 
     private init() {
+        ToolLocator().installUpdatableCopies()
         do {
             store = try LibraryStore.open()
         } catch {

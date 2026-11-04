@@ -77,6 +77,10 @@ public struct RekordboxUpdater: Sendable {
         guard let helper = Self.helperURL() else { return .failed("the rekordbox helper is missing — reinstall Stickmate") }
         var state = (try? JSONDecoder().decode(State.self, from: Data(contentsOf: stateURL))) ?? State()
 
+        // Nothing synced yet and nothing made before → leave rekordbox completely alone.
+        let syncedCount = (try? store.playlists().filter(\.isSynced).count) ?? 0
+        if syncedCount == 0 && state.rootFolderId == nil { return .noChanges }
+
         let plan: [String: Any]
         do { plan = try buildPlan(state: state, usbTicked: usbTicked) } catch { return .failed(error.localizedDescription) }
         let planData = try! JSONSerialization.data(withJSONObject: plan, options: [.sortedKeys])

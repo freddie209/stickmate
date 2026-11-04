@@ -1,4 +1,5 @@
 import AppKit
+import Sparkle
 import StickmateCore
 import SwiftUI
 @preconcurrency import UserNotifications
@@ -18,6 +19,10 @@ struct StickmateApp: App {
         .windowToolbarStyle(.unified)
         .defaultSize(width: 1320, height: 780)
         .commands {
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates…") { Updater.shared.checkForUpdates() }
+                    .disabled(!Updater.shared.isConfigured)
+            }
             CommandGroup(replacing: .newItem) {
                 Button("Add Playlist Link…") { model.showAddLink = true }.keyboardShortcut("n")
                 Button("Manage Playlists…") { model.showManage = true }.keyboardShortcut("m", modifiers: [.command, .shift])
@@ -138,6 +143,26 @@ struct OpenLogButton: View {
     }
 }
 
+/// In-app updates (Sparkle). Checks once a day and installs updates quietly; signed with Stickmate's key,
+/// so only genuine updates are ever installed.
+@MainActor
+final class Updater {
+    static let shared = Updater()
+    private var controller: SPUStandardUpdaterController?
+
+    var isConfigured: Bool {
+        let feed = Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") as? String ?? ""
+        return !feed.isEmpty && !feed.contains("YOUR-GITHUB-NAME") && Bundle.main.bundlePath.hasSuffix(".app")
+    }
+
+    func start() {
+        guard isConfigured, controller == nil else { return }
+        controller = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
+    }
+
+    func checkForUpdates() { controller?.checkForUpdates(nil) }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     private var launchedAtLogin = false
 
@@ -150,6 +175,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         UNUserNotificationCenter.current().delegate = self
+        Updater.shared.start()
         let model = AppModel.shared
         model.applyLoginItem()
         if launchedAtLogin {
