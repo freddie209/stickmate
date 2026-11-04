@@ -14,6 +14,7 @@ struct StickmateApp: App {
                 .frame(minWidth: 980, minHeight: 560)
         }
         .windowToolbarStyle(.unified)
+        .defaultSize(width: 1320, height: 780)
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("Add Playlist Link…") { model.showAddLink = true }.keyboardShortcut("n")
