@@ -87,3 +87,14 @@ struct USBTests {
         #expect(fm.fileExists(atPath: stick.appendingPathComponent("Contents").path))
     }
 }
+
+struct PlaylistSearchTests {
+    @Test func matchesIgnoringCaseAccentsEmojiAndWordOrder() {
+        #expect(PlaylistSearch.matches("Flora Disco house", query: "disco"))
+        #expect(PlaylistSearch.matches("Flora Disco house", query: "house flora"))
+        #expect(PlaylistSearch.matches("Café Del Mar 🌅", query: "cafe del"))
+        #expect(PlaylistSearch.matches("TEKKNO GYM MUSIC 2025 🔱", query: "tekkno 2025"))
+        #expect(!PlaylistSearch.matches("Easy Techno", query: "house"))
+        #expect(PlaylistSearch.matches("Anything", query: "  "))
+    }
+}

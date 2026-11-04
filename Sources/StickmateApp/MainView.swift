@@ -106,6 +106,7 @@ struct Sidebar: View {
     @EnvironmentObject var model: AppModel
     @ObservedObject var usb = USBModel.shared
     @State private var confirmUntick: PlaylistRecord?
+    @State private var playlistQuery = ""
 
     var body: some View {
         List(selection: $model.selection) {
@@ -136,7 +137,17 @@ struct Sidebar: View {
                 }
             }
             Section("Playlists") {
-                ForEach(model.syncedPlaylists) { p in
+                if model.syncedPlaylists.count > 6 {
+                    HStack(spacing: 4) {
+                        Image(systemName: "magnifyingglass").foregroundStyle(.secondary).font(.caption)
+                        TextField("Find a playlist", text: $playlistQuery).textFieldStyle(.plain).font(.callout)
+                        if !playlistQuery.isEmpty {
+                            Button { playlistQuery = "" } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.borderless)
+                        }
+                    }
+                    .selectionDisabled()
+                }
+                ForEach(model.syncedPlaylists.filter { PlaylistSearch.matches($0.title, query: playlistQuery) }) { p in
                     HStack {
                         Label(p.title, systemImage: p.kind == .likes ? "heart" : "music.note.list").lineLimit(1)
                         Spacer()

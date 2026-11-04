@@ -14,6 +14,7 @@ struct ManagePlaylistsView: View {
     @State private var error: String?
     @State private var profileField = ""
     @State private var askDelete = false
+    @State private var query = ""
 
     private static let mbPerTrack = 9.0   // ~5 min at 256 kbps
 
@@ -72,16 +73,28 @@ struct ManagePlaylistsView: View {
     }
 
     private var list: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("Search your playlists", text: $query).textFieldStyle(.plain)
+                if !query.isEmpty { Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.borderless) }
+            }
+            .padding(8).background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 7)).padding(.horizontal, 16).padding(.vertical, 8)
+            playlistList
+        }
+    }
+
+    private var playlistList: some View {
         List {
             ForEach(PlaylistRecord.Kind.allSectioned, id: \.self) { kind in
-                let items = summaries.filter { $0.kind == kind }
+                let items = summaries.filter { $0.kind == kind && PlaylistSearch.matches($0.title, query: query) }
                 if !items.isEmpty {
                     Section(kind.sectionTitle) {
                         ForEach(items) { s in row(s) }
                     }
                 }
             }
-            let extra = model.playlists.filter { p in p.kind == .link && !summaries.contains { $0.url == p.url } }
+            let extra = model.playlists.filter { p in p.kind == .link && !summaries.contains { $0.url == p.url } && PlaylistSearch.matches(p.title, query: query) }
             if !extra.isEmpty {
                 Section("Added by link") {
                     ForEach(extra) { p in

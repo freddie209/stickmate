@@ -11,6 +11,7 @@ struct USBView: View {
     @State private var showSavePreset = false
     @State private var showFormat = false
     @State private var formatConfirm = ""
+    @State private var query = ""
 
     var body: some View {
         let ticks = usb.ticks(volume)
@@ -25,7 +26,12 @@ struct USBView: View {
             }
             List {
                 Section {
-                    ForEach(model.syncedPlaylists) { p in
+                    HStack {
+                        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                        TextField("Search playlists", text: $query).textFieldStyle(.plain)
+                        if !query.isEmpty { Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.borderless) }
+                    }
+                    ForEach(model.syncedPlaylists.filter { PlaylistSearch.matches($0.title, query: query) }) { p in
                         Toggle(isOn: Binding(get: { ticks.contains(p.id) }, set: { _ in usb.toggle(p.id, on: volume) })) {
                             HStack {
                                 Text(p.title)

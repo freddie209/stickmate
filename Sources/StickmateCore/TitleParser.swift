@@ -256,3 +256,20 @@ public enum TitleParser {
         return groups.last { looksLikeVersion($0) && !$0.lowercased().hasPrefix("feat") }
     }
 }
+
+
+/// Search used for playlist lists: ignores case, accents and emoji; every typed word must appear.
+public enum PlaylistSearch {
+    public static func matches(_ title: String, query: String) -> Bool {
+        let words = normalize(query).split(separator: " ")
+        guard !words.isEmpty else { return true }
+        let t = normalize(title)
+        return words.allSatisfy { t.contains($0) }
+    }
+
+    static func normalize(_ s: String) -> String {
+        s.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+            .unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) || $0 == " " }
+            .map(String.init).joined()
+    }
+}
