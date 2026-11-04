@@ -46,9 +46,12 @@ public struct LibraryTrack: Codable, Hashable, Sendable {
 public struct ProcessorSettings: Sendable {
     public var musicDirectory: URL
     public var keepLosslessAsAIFF: Bool
-    public init(musicDirectory: URL = LibraryPaths.defaultMusicDirectory, keepLosslessAsAIFF: Bool = false) {
+    /// How long removed tracks stay before their files are deleted.
+    public var removedBinDays: Int
+    public init(musicDirectory: URL = LibraryPaths.defaultMusicDirectory, keepLosslessAsAIFF: Bool = false, removedBinDays: Int = 30) {
         self.musicDirectory = musicDirectory
         self.keepLosslessAsAIFF = keepLosslessAsAIFF
+        self.removedBinDays = removedBinDays
     }
     var tracksDirectory: URL { musicDirectory.appendingPathComponent("Tracks", isDirectory: true) }
     var workDirectory: URL { musicDirectory.appendingPathComponent(".incoming", isDirectory: true) }

@@ -133,7 +133,8 @@ public struct SoundCloudClient: Sendable {
         if m.contains("drm") {
             return .trackUnavailable(TrackStatus.drmMessage)
         }
-        if m.contains("401") || m.contains("unauthorized") || m.contains("login") && m.contains("invalid") {
+        if m.contains("401") || m.contains("unauthorized") || (m.contains("login") && (m.contains("invalid") || m.contains("unable") || m.contains("failed")))
+            || m.contains("oauth token") {
             return .notSignedIn
         }
         if m.contains("timed out") || m.contains("network") || m.contains("connection") {

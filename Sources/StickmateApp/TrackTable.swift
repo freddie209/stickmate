@@ -67,6 +67,9 @@ struct TrackMenu: View {
         if let ext = track.externalDownloadURL { Button("Open Download Page") { model.open(ext) } }
         Button("Attach a File…") { model.chooseFileToAttach(for: track) }
         if !track.hasFile { Button("Try Again") { model.retry(track) } }
+        if track.removedAt != nil, track.hasFile {
+            Button("Delete Now", role: .destructive) { model.deleteRemovedNow(track) }
+        }
         Divider()
         Button("Find to Buy on Beatport") {
             let q = "\(track.artist) \(track.title)".addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
@@ -87,6 +90,11 @@ struct TrackStatusView: View {
     var body: some View {
         if working {
             HStack(spacing: 6) { ProgressView().controlSize(.mini); Text("Downloading…").foregroundStyle(.secondary) }
+        } else if let removedAt = track.removedAt, track.hasFile {
+            let left = max(0, model.removedBinDays - Int(Date().timeIntervalSince(removedAt) / 86_400))
+            Label("Removed · deleted in \(left) day\(left == 1 ? "" : "s")", systemImage: "trash").foregroundStyle(.secondary)
+        } else if track.goneFromSoundCloud, track.hasFile {
+            Label("Gone from SoundCloud – kept", systemImage: "exclamationmark.icloud").foregroundStyle(.orange)
         } else if track.hasFile {
             switch track.quality?.origin {
             case .youtube?: Label("From YouTube", systemImage: "checkmark.circle").foregroundStyle(.secondary)

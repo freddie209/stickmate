@@ -51,12 +51,37 @@ public actor SyncEngine {
         guard let rec = try store.playlists().first(where: { $0.id == playlistID }) else { return }
         let pl = try await client.playlist(url: rec.url)
         try placeholderTracks(for: pl)
-        let diff = try store.setOrder(playlistID: playlistID, trackIDs: pl.trackIDs)
-        if !diff.removed.isEmpty {
-            store.log(rec.title, "\(diff.removed.count) track(s) were removed from this playlist on SoundCloud.")
+
+        // Tracks that left the playlist: removed on purpose, or deleted from SoundCloud altogether?
+        let oldOrder = try store.trackIDs(in: playlistID)
+        let newSet = Set(pl.trackIDs)
+        var keepInPlace = Set<String>()
+        var removed: [String] = []
+        for id in oldOrder where !newSet.contains(id) {
+            guard var t = try store.track(id), t.hasFile else { removed.append(id); continue }
+            switch await existsOnSoundCloud(t) {
+            case .gone:
+                keepInPlace.insert(id)
+                if !t.goneFromSoundCloud {
+                    t.goneFromSoundCloud = true
+                    t.note = "Gone from SoundCloud – your copy is kept."
+                    try store.upsert(t)
+                    store.log("\(t.artist) – \(t.title)", "Deleted or made private on SoundCloud. Your copy is kept in “\(rec.title)”.", trackID: id)
+                }
+            case .unknown:
+                keepInPlace.insert(id)       // couldn't check (offline?) — never remove on a guess
+            case .exists:
+                removed.append(id)
+            }
+        }
+        let order = OrderMerge.merge(old: oldOrder, soundcloud: pl.trackIDs, gone: keepInPlace)
+        try store.setOrder(playlistID: playlistID, trackIDs: order)
+        if !removed.isEmpty {
+            try store.markRemoved(removed)
+            store.log(rec.title, "\(removed.count) track(s) were removed from this playlist on SoundCloud. Files not used elsewhere are in Removed for \(settings.removedBinDays) days.")
         }
         var r = rec
-        r.trackCount = pl.trackIDs.count
+        r.trackCount = order.count
         try store.upsert(r)
         onChange(.playlists)
 
@@ -105,6 +130,44 @@ public actor SyncEngine {
         }
         onChange(.playlists)
         return deleted
+    }
+
+    enum Existence { case exists, gone, unknown }
+
+    /// Is the track still on SoundCloud? (Used only for tracks that left a playlist.)
+    func existsOnSoundCloud(_ t: TrackRecord) async -> Existence {
+        do {
+            _ = try await client.track(url: t.url)
+            return .exists
+        } catch StickmateError.trackUnavailable(let why) where why.contains("deleted") {
+            return .gone
+        } catch {
+            return .unknown
+        }
+    }
+
+    /// Deletes files that have been in the Removed bin longer than the setting allows.
+    @discardableResult
+    public func purgeRemovedBin() throws -> Int {
+        let expired = try store.expiredRemoved(days: settings.removedBinDays)
+        for t in expired { try deleteFile(of: t, reason: "Deleted after \(settings.removedBinDays) days in Removed") }
+        if !expired.isEmpty { onChange(.playlists) }
+        return expired.count
+    }
+
+    public func deleteRemovedNow(_ id: String) throws {
+        guard let t = try store.track(id) else { return }
+        try deleteFile(of: t, reason: "Deleted from Removed")
+        onChange(.playlists)
+    }
+
+    func deleteFile(of t: TrackRecord, reason: String) throws {
+        var t = t
+        if let f = t.file { try? FileManager.default.removeItem(at: settings.musicDirectory.appendingPathComponent(f)) }
+        t.file = nil
+        t.removedAt = nil
+        t.status = .failed(reason)
+        try store.upsert(t)
     }
 
     // MARK: Tracks
@@ -209,6 +272,8 @@ public actor SyncEngine {
         var rec = TrackRecord(lt, artworkURL: lt.artworkURL)
         if let old = try? store.track(lt.soundcloudID) {
             rec.artworkURL = rec.artworkURL ?? old.artworkURL
+            rec.removedAt = old.removedAt
+            rec.goneFromSoundCloud = old.goneFromSoundCloud
             if rec.title.isEmpty || rec.title.hasPrefix("https://") { rec.title = old.title; rec.artist = old.artist }
             if rec.durationSeconds <= 31 && old.durationSeconds > rec.durationSeconds { rec.durationSeconds = old.durationSeconds }
             // SoundCloud said no, but we already have a copy (approved, attached, or from before): keep it.

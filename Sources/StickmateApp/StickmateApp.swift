@@ -1,17 +1,19 @@
 import AppKit
 import StickmateCore
 import SwiftUI
+@preconcurrency import UserNotifications
 
 @main
 struct StickmateApp: App {
-    @StateObject private var model = AppModel()
+    @StateObject private var model = AppModel.shared
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     var body: some Scene {
-        WindowGroup("Stickmate", id: "main") {
+        Window("Stickmate", id: "main") {
             MainView()
                 .environmentObject(model)
                 .frame(minWidth: 980, minHeight: 560)
+                .background(WindowOpenerHook())
         }
         .windowToolbarStyle(.unified)
         .defaultSize(width: 1320, height: 780)
@@ -44,6 +46,79 @@ struct StickmateApp: App {
         Settings {
             SettingsView().environmentObject(model)
         }
+
+        // Menu-bar icon: sync status at a glance, and Stickmate keeps syncing after the window is closed.
+        MenuBarExtra {
+            MenuBarView().environmentObject(model)
+        } label: {
+            Image(systemName: model.signInNeeded ? "exclamationmark.arrow.triangle.2.circlepath"
+                  : model.syncing.isEmpty ? "music.note.list" : "arrow.triangle.2.circlepath")
+        }
+        .menuBarExtraStyle(.window)
+    }
+}
+
+/// Lets non-view code (menu bar, notifications) reopen the main window.
+struct WindowOpenerHook: View {
+    @Environment(\.openWindow) var openWindow
+    var body: some View {
+        Color.clear.onAppear { AppModel.shared.openMainWindow = { openWindow(id: "main") } }
+    }
+}
+
+struct MenuBarView: View {
+    @EnvironmentObject var model: AppModel
+    @Environment(\.openWindow) var openWindow
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "music.note.list").font(.title2)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Stickmate").font(.headline)
+                    Text(status).font(.caption).foregroundStyle(model.signInNeeded ? .orange : .secondary)
+                }
+            }
+            if let title = model.currentSyncTitle {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Syncing “\(title)”").font(.callout).lineLimit(1)
+                    if let id = model.playlists.first(where: { $0.title == title })?.id, let p = model.progress[id] {
+                        ProgressView(value: Double(p.done), total: Double(max(p.total, 1)))
+                        Text("\(p.done) of \(p.total) new tracks").font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        ProgressView().progressViewStyle(.linear)
+                    }
+                }
+            }
+            Divider()
+            if model.signInNeeded {
+                Button("Reconnect SoundCloud…") { model.reconnect() }.buttonStyle(.borderedProminent)
+            }
+            Button("Sync Now") { model.syncAll() }.disabled(!model.syncing.isEmpty)
+            Button("Open Stickmate") { open() }
+            Divider()
+            Button("Quit Stickmate") { NSApp.terminate(nil) }
+        }
+        .buttonStyle(.borderless)
+        .padding(14)
+        .frame(width: 280, alignment: .leading)
+    }
+
+    private var status: String {
+        if model.signInNeeded { return "Sign in needed – syncing paused" }
+        if !model.syncing.isEmpty { return "Syncing…" }
+        var parts: [String] = []
+        if let last = model.lastSync { parts.append("Synced \(last.formatted(.relative(presentation: .named)))") }
+        else { parts.append("Not synced yet") }
+        if let next = model.nextSync { parts.append("next \(next.formatted(date: .omitted, time: .shortened))") }
+        else if model.syncOnWake { parts.append("next when your Mac wakes") }
+        return parts.joined(separator: " · ")
+    }
+
+    private func open() {
+        NSApp.setActivationPolicy(.regular)
+        openWindow(id: "main")
+        NSApp.activate(ignoringOtherApps: true)
     }
 }
 
@@ -54,12 +129,55 @@ struct OpenLogButton: View {
     }
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
-    func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.setActivationPolicy(.regular)
-        NSApp.activate(ignoringOtherApps: true)
+final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
+    private var launchedAtLogin = false
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        // Started by macOS at login → stay in the menu bar, don't pop a window.
+        let event = NSAppleEventManager.shared().currentAppleEvent
+        launchedAtLogin = event?.eventID == kAEOpenApplication
+            && event?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
     }
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        UNUserNotificationCenter.current().delegate = self
+        let model = AppModel.shared
+        model.applyLoginItem()
+        if launchedAtLogin {
+            NSApp.setActivationPolicy(.accessory)
+            DispatchQueue.main.async { NSApp.windows.filter { $0.identifier?.rawValue.hasPrefix("main") == true }.forEach { $0.close() } }
+        } else {
+            NSApp.setActivationPolicy(.regular)
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        // Closing the main window leaves Stickmate running in the menu bar (and hides the Dock icon).
+        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { _ in
+            DispatchQueue.main.async {
+                if !NSApp.windows.contains(where: { $0.isVisible && $0.identifier?.rawValue.hasPrefix("main") == true }) {
+                    NSApp.setActivationPolicy(.accessory)
+                }
+            }
+        }
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if !hasVisibleWindows { Task { @MainActor in AppModel.shared.showMainWindow() } }
+        return true
+    }
+
+    // Notification "Reconnect" button (or clicking the notification).
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                            withCompletionHandler completionHandler: @escaping () -> Void) {
+        Task { @MainActor in AppModel.shared.reconnect() }
+        completionHandler()
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                            withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .sound])
+    }
 }
 
 struct LogView: View {
@@ -126,6 +244,35 @@ struct SettingsView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             .tabItem { Label("General", systemImage: "gearshape") }
+
+            Form {
+                Toggle("Sync when Stickmate opens", isOn: $model.syncOnOpen)
+                Toggle("Sync when the Mac wakes up", isOn: $model.syncOnWake)
+                Picker("Also sync while the Mac is awake", selection: $model.syncIntervalHours) {
+                    Text("No").tag(0)
+                    Text("Every hour").tag(1)
+                    Text("Every 3 hours").tag(3)
+                    Text("Every 6 hours").tag(6)
+                    Text("Once a day").tag(24)
+                }
+                Toggle("Open Stickmate at login (it waits quietly in the menu bar)", isOn: $model.openAtLogin)
+                    .onChange(of: model.openAtLogin) { model.applyLoginItem() }
+                    .disabled(!model.loginItemAvailable)
+                if !model.loginItemAvailable {
+                    Text("Available once Stickmate is in your Applications folder.").font(.caption).foregroundStyle(.secondary)
+                }
+                Picker("Keep removed tracks for", selection: $model.removedBinDays) {
+                    Text("7 days").tag(7)
+                    Text("14 days").tag(14)
+                    Text("30 days").tag(30)
+                    Text("60 days").tag(60)
+                    Text("90 days").tag(90)
+                }
+                .onChange(of: model.removedBinDays) { model.settingsChanged() }
+                Text("When a track is taken out of a playlist on SoundCloud, Stickmate takes it out of the playlist here too, but keeps the file in Removed for this long, in case you change your mind.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .tabItem { Label("Sync", systemImage: "arrow.triangle.2.circlepath") }
 
             Form {
                 LabeledContent("SoundCloud") {

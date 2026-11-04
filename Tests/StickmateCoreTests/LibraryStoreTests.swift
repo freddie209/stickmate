@@ -61,3 +61,45 @@ struct LibraryStoreTests {
         #expect(SyncEngine.soundcloudID(in: "random.mp3") == nil)
     }
 }
+
+struct Phase2RuleTests {
+    func track(_ id: String) -> TrackRecord {
+        var t = TrackRecord(LibraryTrack(soundcloudID: id, url: "u\(id)", artist: "A", title: "T\(id)", version: nil, uploader: "U",
+                                         durationSeconds: 200, status: .downloaded, externalDownloadURL: nil, updatedAt: Date()))
+        t.file = "Tracks/\(id).m4a"
+        return t
+    }
+    func playlist(_ id: String, synced: Bool = true) -> PlaylistRecord {
+        PlaylistRecord(id: id, title: "P\(id)", url: "x/\(id)", uploader: nil, artworkURL: nil, kind: .mine, trackCount: 0, isSynced: synced)
+    }
+
+    @Test func goneTracksKeepTheirPlace() {
+        #expect(OrderMerge.merge(old: ["a", "b", "c", "d"], soundcloud: ["a", "c", "d"], gone: ["b"]) == ["a", "b", "c", "d"])
+        #expect(OrderMerge.merge(old: ["a", "b", "c"], soundcloud: ["b", "c"], gone: ["a"]) == ["a", "b", "c"])
+        // Removed on purpose (not gone) → really removed.
+        #expect(OrderMerge.merge(old: ["a", "b", "c"], soundcloud: ["a", "c"], gone: []) == ["a", "c"])
+        // New tracks and reorders from SoundCloud still win.
+        #expect(OrderMerge.merge(old: ["a", "b", "c"], soundcloud: ["c", "x", "a"], gone: ["b"]) == ["c", "x", "a", "b"])
+    }
+
+    @Test func removedBinOnlyHoldsTracksInNoSyncedPlaylist() throws {
+        let s = try LibraryStore.inMemory()
+        try s.upsert(playlist("a")); try s.upsert(playlist("b"))
+        for id in ["1", "2", "3"] { try s.upsert(track(id)) }
+        try s.setOrder(playlistID: "a", trackIDs: ["1", "2", "3"])
+        try s.setOrder(playlistID: "b", trackIDs: ["2"])
+        // 2 and 3 removed from "a" on SoundCloud; 2 is still in "b".
+        try s.setOrder(playlistID: "a", trackIDs: ["1"])
+        // A track that's in no playlist at all (e.g. adopted file) isn't "removed".
+        try s.upsert(track("9"))
+        try s.markRemoved(["2", "3"])
+        #expect(try s.removedTracks().map(\.id) == ["3"])
+        // Expiry: nothing yet, everything after 30 days.
+        #expect(try s.expiredRemoved(days: 30).isEmpty)
+        #expect(try s.expiredRemoved(days: 30, now: Date().addingTimeInterval(31 * 86_400)).map(\.id) == ["3"])
+        // It comes back → leaves the bin.
+        try s.setOrder(playlistID: "a", trackIDs: ["1", "3"])
+        try s.markRemoved([])
+        #expect(try s.removedTracks().isEmpty)
+    }
+}

@@ -46,3 +46,20 @@ public enum DownloadCheck {
         return .lengthMismatch(expected: expectedSeconds, actual: actualSeconds)
     }
 }
+
+
+/// Builds a playlist's new order from SoundCloud's, but keeps tracks that vanished from SoundCloud
+/// entirely (deleted/private) at their old position, so a set never silently loses a track.
+public enum OrderMerge {
+    public static func merge(old: [String], soundcloud new: [String], gone: Set<String>) -> [String] {
+        var result = new
+        let newSet = Set(new)
+        for (i, id) in old.enumerated() where gone.contains(id) && !newSet.contains(id) {
+            // Insert after the nearest earlier neighbour that's still in the list.
+            let before = old[..<i].reversed().first { result.contains($0) }
+            let at = before.flatMap { result.firstIndex(of: $0) }.map { $0 + 1 } ?? 0
+            result.insert(id, at: min(at, result.count))
+        }
+        return result
+    }
+}

@@ -55,6 +55,10 @@ public struct TrackRecord: Codable, Hashable, Sendable, Identifiable, FetchableR
     public var externalDownloadURL: String?
     public var artworkURL: String?
     public var updatedAt: Date
+    /// When it left every synced playlist (it then sits in the Removed bin until purged).
+    public var removedAt: Date?
+    /// The track was deleted or made private on SoundCloud; the local copy is kept.
+    public var goneFromSoundCloud: Bool
 
     public var key: MusicalKey? { keyCamelot.flatMap(MusicalKey.init(parsing:)) }
     public var hasFile: Bool { file != nil }
@@ -69,6 +73,7 @@ public struct TrackRecord: Codable, Hashable, Sendable, Identifiable, FetchableR
         uploader = t.uploader; durationSeconds = t.durationSeconds; bpm = t.bpm; keyCamelot = t.key?.camelot
         quality = t.quality; file = t.file; status = t.status; note = t.note
         externalDownloadURL = t.externalDownloadURL?.absoluteString; self.artworkURL = artworkURL; updatedAt = t.updatedAt
+        removedAt = nil; goneFromSoundCloud = false
     }
 }
 
@@ -145,6 +150,12 @@ public final class LibraryStore: Sendable {
                 t.column("trackID", .text)
                 t.column("title", .text).notNull()
                 t.column("message", .text).notNull()
+            }
+        }
+        migrator.registerMigration("v2-removed-bin") { db in
+            try db.alter(table: "track") { t in
+                t.add(column: "removedAt", .datetime)
+                t.add(column: "goneFromSoundCloud", .boolean).notNull().defaults(to: false)
             }
         }
         try migrator.migrate(db)
@@ -229,6 +240,43 @@ public final class LibraryStore: Sendable {
                 WHERE p.isSynced AND p.id != ?
                 """, arguments: [playlistID]))
         }
+    }
+
+    // MARK: Removed bin
+
+    /// Tracks in the Removed bin: they left every synced playlist and still have a file.
+    public func removedTracks() throws -> [TrackRecord] {
+        try db.read {
+            try TrackRecord.fetchAll($0, sql: """
+                SELECT * FROM track WHERE removedAt IS NOT NULL AND file IS NOT NULL
+                AND id NOT IN (SELECT e.trackID FROM playlistEntry e JOIN playlist p ON p.id = e.playlistID WHERE p.isSynced)
+                ORDER BY removedAt DESC
+                """)
+        }
+    }
+
+    /// Puts tracks that just left a playlist into the Removed bin — unless another synced playlist still has them.
+    /// Also takes tracks out of the bin when they're back in a synced playlist.
+    public func markRemoved(_ ids: [String], now: Date = Date()) throws {
+        try db.write { db in
+            let kept = Set(try String.fetchAll(db, sql: """
+                SELECT DISTINCT e.trackID FROM playlistEntry e JOIN playlist p ON p.id = e.playlistID WHERE p.isSynced
+                """))
+            for id in ids where !kept.contains(id) {
+                try db.execute(sql: "UPDATE track SET removedAt = ? WHERE id = ? AND removedAt IS NULL AND file IS NOT NULL",
+                               arguments: [now, id])
+            }
+            try db.execute(sql: """
+                UPDATE track SET removedAt = NULL WHERE removedAt IS NOT NULL
+                AND id IN (SELECT e.trackID FROM playlistEntry e JOIN playlist p ON p.id = e.playlistID WHERE p.isSynced)
+                """)
+        }
+    }
+
+    /// Removed-bin tracks older than `days`: their files can go.
+    public func expiredRemoved(days: Int, now: Date = Date()) throws -> [TrackRecord] {
+        let cutoff = now.addingTimeInterval(-Double(days) * 86_400)
+        return try removedTracks().filter { ($0.removedAt ?? now) < cutoff }
     }
 
     // MARK: Log

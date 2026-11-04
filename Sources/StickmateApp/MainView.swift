@@ -11,6 +11,14 @@ struct MainView: View {
                 .navigationSplitViewColumnWidth(min: 200, ideal: 240)
         } detail: {
             VStack(spacing: 0) {
+                if model.signInNeeded {
+                    HStack {
+                        Image(systemName: "person.crop.circle.badge.exclamationmark").foregroundStyle(.orange)
+                        Text("SoundCloud signed you out, so syncing is paused.").frame(maxWidth: .infinity, alignment: .leading)
+                        Button("Reconnect") { model.showSignIn = true }.buttonStyle(.borderedProminent)
+                    }
+                    .padding(10).background(.orange.opacity(0.12))
+                }
                 if let banner = model.banner {
                     BannerView(text: banner) { model.banner = nil }
                 }
@@ -91,6 +99,10 @@ struct Sidebar: View {
                 row("All Tracks", "music.note", model.counts.all).tag(SidebarItem.allTracks)
                 row("Needs Attention", "exclamationmark.circle", model.counts.attention).tag(SidebarItem.needsAttention)
                 row("Low Quality", "waveform.badge.minus", model.counts.low).tag(SidebarItem.lowQuality)
+                if model.counts.removed > 0 {
+                    row("Removed", "trash", model.counts.removed).tag(SidebarItem.removed)
+                        .help("Tracks taken out of your playlists on SoundCloud. Their files are deleted after \(model.removedBinDays) days.")
+                }
             }
             Section("Playlists") {
                 ForEach(model.syncedPlaylists) { p in

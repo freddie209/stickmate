@@ -1,15 +1,19 @@
 import AppKit
 import Foundation
+import ServiceManagement
 import StickmateCore
 import SwiftUI
+@preconcurrency import UserNotifications
 
 enum SidebarItem: Hashable {
-    case allTracks, needsAttention, lowQuality
+    case allTracks, needsAttention, lowQuality, removed
     case playlist(String)
 }
 
 @MainActor
 final class AppModel: ObservableObject {
+    static let shared = AppModel()
+
     let store: LibraryStore
     private(set) var engine: SyncEngine!
 
@@ -17,7 +21,7 @@ final class AppModel: ObservableObject {
     @Published var playlists: [PlaylistRecord] = []
     @Published var selection: SidebarItem? = .allTracks
     @Published var tracks: [TrackRecord] = []
-    @Published var counts = (all: 0, attention: 0, low: 0)
+    @Published var counts = (all: 0, attention: 0, low: 0, removed: 0)
     @Published var search = ""
 
     // Activity
@@ -39,12 +43,30 @@ final class AppModel: ObservableObject {
     // Settings
     @AppStorage("musicFolder") var musicFolder = LibraryPaths.defaultMusicDirectory.path
     @AppStorage("keepLosslessAsAIFF") var keepLosslessAsAIFF = false
+    @AppStorage("syncIntervalHours") var syncIntervalHours = 0        // extra timed syncs; 0 = none (default)
+    @AppStorage("syncOnOpen") var syncOnOpen = true
+    @AppStorage("syncOnWake") var syncOnWake = true
+    @AppStorage("removedBinDays") var removedBinDays = 30
+    @AppStorage("openAtLogin") var openAtLogin = true
+    @AppStorage("lastAutoSync") private var lastAutoSyncStamp = 0.0
+
+    // Auto-sync status (for the menu bar)
+    @Published var signInNeeded = false
+    @Published var currentSyncTitle: String?
+    var lastSync: Date? { lastAutoSyncStamp > 0 ? Date(timeIntervalSince1970: lastAutoSyncStamp) : nil }
+    var nextSync: Date? {
+        guard syncIntervalHours > 0 else { return nil }
+        return (lastSync ?? Date()).addingTimeInterval(Double(syncIntervalHours) * 3600)
+    }
+    private var timer: Timer?
+    private var signInNotified = false
 
     var settings: ProcessorSettings {
-        ProcessorSettings(musicDirectory: URL(fileURLWithPath: musicFolder), keepLosslessAsAIFF: keepLosslessAsAIFF)
+        ProcessorSettings(musicDirectory: URL(fileURLWithPath: musicFolder), keepLosslessAsAIFF: keepLosslessAsAIFF,
+                          removedBinDays: removedBinDays)
     }
 
-    init() {
+    private init() {
         do {
             store = try LibraryStore.open()
         } catch {
@@ -56,8 +78,106 @@ final class AppModel: ObservableObject {
             let n = await engine.adoptExistingFiles()
             if n > 0 { banner = "Found \(n) tracks you'd already downloaded." }
             reload()
+            _ = try? await engine.purgeRemovedBin()
+            if syncOnOpen { await runSyncAll(auto: true) }
+        }
+        startScheduler()
+    }
+
+    // MARK: - Automatic sync
+
+    /// Checks every few minutes whether a sync is due; also right after the Mac wakes up.
+    private func startScheduler() {
+        timer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
+            Task { @MainActor in await self?.syncIfDue() }
+        }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(20))     // give Wi-Fi a moment to reconnect
+                await self?.syncAfterWake()
+            }
         }
     }
+
+    /// Opening the lid syncs, but not more than once every 30 minutes (quick lid-open/close won't keep re-syncing).
+    private func syncAfterWake() async {
+        guard syncOnWake, syncing.isEmpty else { return }
+        if let last = lastSync, Date().timeIntervalSince(last) < 30 * 60 { return }
+        await runSyncAll(auto: true)
+    }
+
+    private func syncIfDue() async {
+        guard syncIntervalHours > 0, syncing.isEmpty, let next = nextSync, next <= Date() else { return }
+        await runSyncAll(auto: true)
+    }
+
+    /// Syncs every ticked playlist, one after another.
+    func runSyncAll(auto: Bool) async {
+        guard syncing.isEmpty else { return }
+        lastAutoSyncStamp = Date().timeIntervalSince1970
+        for p in syncedPlaylists {
+            currentSyncTitle = p.title
+            await sync(p.id)
+            if signInNeeded { break }
+        }
+        currentSyncTitle = nil
+        _ = try? await engine.purgeRemovedBin()
+        reload()
+    }
+
+    // MARK: - Sign-in expired
+
+    func signInExpired() {
+        signInNeeded = true
+        banner = "SoundCloud signed you out. Click Sign In to reconnect — your library is safe."
+        guard !signInNotified else { return }
+        signInNotified = true
+        let center = UNUserNotificationCenter.current()
+        center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
+            guard granted else { return }
+            let reconnect = UNNotificationAction(identifier: "reconnect", title: "Reconnect", options: [.foreground])
+            center.setNotificationCategories([UNNotificationCategory(identifier: "signin", actions: [reconnect], intentIdentifiers: [])])
+            let content = UNMutableNotificationContent()
+            content.title = "Stickmate needs you to sign in to SoundCloud again"
+            content.body = "Syncing is paused until you reconnect. It takes a few seconds."
+            content.categoryIdentifier = "signin"
+            center.add(UNNotificationRequest(identifier: "signin", content: content, trigger: nil))
+        }
+    }
+
+    /// From the notification or menu bar: bring the window forward and open the sign-in sheet.
+    func reconnect() {
+        showMainWindow()
+        showSignIn = true
+    }
+
+    // MARK: - Window & login item
+
+    func showMainWindow() {
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+        if let w = NSApp.windows.first(where: { $0.identifier?.rawValue.hasPrefix("main") == true }) {
+            w.makeKeyAndOrderFront(nil)
+        } else {
+            openMainWindow?()
+        }
+    }
+
+    /// Set by the UI (needs SwiftUI's openWindow).
+    var openMainWindow: (() -> Void)?
+
+    /// Starts Stickmate at login so it can sync in the background. Only for the installed app
+    /// (in /Applications), so development copies don't add themselves to Login Items.
+    func applyLoginItem() {
+        guard Bundle.main.bundlePath.hasPrefix("/Applications/") else { return }
+        do {
+            if openAtLogin { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+        } catch {
+            store.log("Open at login", error.localizedDescription)
+        }
+    }
+
+    var loginItemAvailable: Bool { Bundle.main.bundlePath.hasPrefix("/Applications/") }
 
     private func makeEngine() -> SyncEngine {
         SyncEngine(store: store, settings: settings, tokenProvider: { Keychain.load(.soundcloud) }) { [weak self] change in
@@ -75,8 +195,10 @@ final class AppModel: ObservableObject {
     func reload() {
         playlists = (try? store.playlists()) ?? []
         let all = (try? store.allSyncedTracks()) ?? []
-        counts = (all.count, all.filter(\.needsAttention).count, all.filter { $0.quality?.isLowQuality ?? false }.count)
+        let removed = (try? store.removedTracks()) ?? []
+        counts = (all.count, all.filter(\.needsAttention).count, all.filter { $0.quality?.isLowQuality ?? false }.count, removed.count)
         switch selection ?? .allTracks {
+        case .removed: tracks = removed
         case .allTracks: tracks = all
         case .needsAttention: tracks = all.filter(\.needsAttention)
         case .lowQuality: tracks = all.filter { $0.quality?.isLowQuality ?? false }
@@ -116,6 +238,7 @@ final class AppModel: ObservableObject {
         case .allTracks: "All Tracks"
         case .needsAttention: "Needs Attention"
         case .lowQuality: "Low Quality"
+        case .removed: "Removed"
         case .playlist(let id): playlists.first { $0.id == id }?.title ?? "Playlist"
         }
     }
@@ -167,13 +290,20 @@ final class AppModel: ObservableObject {
         defer { syncing.remove(playlistID); progress[playlistID] = nil; reload() }
         do {
             try await engine.sync(playlistID: playlistID, retryLocked: retryLocked)
+            if signInNeeded, Keychain.load(.soundcloud) != nil { signInNeeded = false }
+        } catch StickmateError.notSignedIn {
+            signInExpired()
         } catch {
             banner = friendly(error)
         }
     }
 
     func syncAll() {
-        Task { for p in syncedPlaylists { await sync(p.id) } }
+        Task { await runSyncAll(auto: false) }
+    }
+
+    func deleteRemovedNow(_ t: TrackRecord) {
+        Task { try? await engine.deleteRemovedNow(t.id); reload() }
     }
 
     func untick(_ id: String, deleteFiles: Bool) {
@@ -226,6 +356,8 @@ final class AppModel: ObservableObject {
         do {
             try Keychain.save(token, for: .soundcloud)
             signedIn = true
+            signInNeeded = false
+            signInNotified = false
             if let profile, !profile.isEmpty { profileURL = profile }
             showSignIn = false
             banner = "Signed in to SoundCloud."
