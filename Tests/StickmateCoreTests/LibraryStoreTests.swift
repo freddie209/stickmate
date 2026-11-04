@@ -127,3 +127,31 @@ struct MatchStoreTests {
         #expect(try s.lastSearched("1") != nil)
     }
 }
+
+struct HiddenTrackTests {
+    func track(_ id: String) -> TrackRecord {
+        var t = TrackRecord(LibraryTrack(soundcloudID: id, url: "u\(id)", artist: "A", title: "T\(id)", version: nil, uploader: "U",
+                                         durationSeconds: 200, status: .downloaded, externalDownloadURL: nil, updatedAt: Date()))
+        t.file = "Tracks/\(id).m4a"
+        return t
+    }
+
+    @Test func hiddenTrackLeavesOnlyThatPlaylistAndCanComeBack() throws {
+        let s = try LibraryStore.inMemory()
+        for p in ["a", "b"] {
+            try s.upsert(PlaylistRecord(id: p, title: p, url: p, uploader: nil, artworkURL: nil, kind: .mine, trackCount: 0, isSynced: true))
+        }
+        for id in ["1", "2", "3"] { try s.upsert(track(id)) }
+        try s.setOrder(playlistID: "a", trackIDs: ["1", "2", "3"])
+        try s.setOrder(playlistID: "b", trackIDs: ["2"])
+        try s.hide(trackID: "2", in: "a")
+        #expect(try s.trackIDs(in: "a") == ["1", "3"])
+        #expect(try s.trackIDs(in: "b") == ["2"])                 // other playlist untouched
+        #expect(try s.removedTracks().isEmpty)                    // still used by "b", so not in Removed
+        #expect(try s.hiddenTrackIDs(in: "a") == ["2"])
+        try s.hide(trackID: "3", in: "a")
+        #expect(try s.removedTracks().map(\.id) == ["3"])          // not used anywhere else → Removed bin (file kept 30 days)
+        try s.unhide(trackID: "3", in: "a")
+        #expect(try s.hiddenTrackIDs(in: "a") == ["2"])
+    }
+}

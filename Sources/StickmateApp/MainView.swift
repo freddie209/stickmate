@@ -56,6 +56,7 @@ struct MainView: View {
         .sheet(isPresented: $model.showManage) { ManagePlaylistsView() }
         .sheet(isPresented: $model.showAddLink) { AddLinkView() }
         .sheet(item: $model.findElsewhereFor) { FindElsewhereView(track: $0) }
+        .sheet(item: $model.hiddenSheetFor) { HiddenTracksView(playlist: $0) }
     }
 
     private var subtitle: String {
@@ -129,6 +130,7 @@ struct Sidebar: View {
                         Button("Sync Now") { Task { await model.sync(p.id) } }
                         Button("Try Locked Tracks Again") { Task { await model.sync(p.id, retryLocked: true) } }
                         Button("Open on SoundCloud") { model.open(p.url) }
+                        Button("Removed in Stickmate…") { model.hiddenSheetFor = p }
                         Divider()
                         Button("Stop Syncing…") { confirmUntick = p }
                     }
@@ -226,5 +228,41 @@ struct AddLinkView: View {
     private func add() {
         model.addPlaylist(url: link)
         dismiss()
+    }
+}
+
+
+/// Tracks removed from a playlist in Stickmate only, with Put Back.
+struct HiddenTracksView: View {
+    @EnvironmentObject var model: AppModel
+    @Environment(\.dismiss) var dismiss
+    let playlist: PlaylistRecord
+    @State private var tracks: [TrackRecord] = []
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Removed from “\(playlist.title)” in Stickmate").font(.headline)
+            Text("These are still in the playlist on SoundCloud. Stickmate (and rekordbox) leave them out until you put them back.")
+                .font(.callout).foregroundStyle(.secondary)
+            if tracks.isEmpty {
+                Text("Nothing removed.").foregroundStyle(.secondary).padding(.vertical, 20)
+            } else {
+                List(tracks) { t in
+                    HStack {
+                        Text("\(t.artist) – \(t.title)").lineLimit(1)
+                        Spacer()
+                        Button("Put Back") {
+                            model.putBack(t.id, in: playlist.id)
+                            tracks.removeAll { $0.id == t.id }
+                        }
+                    }
+                }
+                .frame(minHeight: 200)
+            }
+            HStack { Spacer(); Button("Done") { dismiss() }.keyboardShortcut(.defaultAction) }
+        }
+        .padding(20)
+        .frame(width: 520)
+        .onAppear { tracks = (try? model.store.hiddenTracks(in: playlist.id)) ?? [] }
     }
 }

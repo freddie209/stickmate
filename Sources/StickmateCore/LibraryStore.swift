@@ -205,6 +205,15 @@ public final class LibraryStore: Sendable {
                 t.column("searchedAt", .datetime).notNull()
             }
         }
+        migrator.registerMigration("v4-hidden") { db in
+            // Tracks the user removed from a playlist in Stickmate only (SoundCloud keeps them).
+            try db.create(table: "hiddenEntry") { t in
+                t.column("playlistID", .text).notNull().references("playlist", onDelete: .cascade)
+                t.column("trackID", .text).notNull()
+                t.column("hiddenAt", .datetime).notNull()
+                t.primaryKey(["playlistID", "trackID"])
+            }
+        }
         try migrator.migrate(db)
     }
 
@@ -287,6 +296,35 @@ public final class LibraryStore: Sendable {
                 WHERE p.isSynced AND p.id != ?
                 """, arguments: [playlistID]))
         }
+    }
+
+    // MARK: Hidden (removed in Stickmate only)
+
+    public func hiddenTrackIDs(in playlistID: String) throws -> Set<String> {
+        try db.read { Set(try String.fetchAll($0, sql: "SELECT trackID FROM hiddenEntry WHERE playlistID = ?", arguments: [playlistID])) }
+    }
+
+    public func hiddenTracks(in playlistID: String) throws -> [TrackRecord] {
+        try db.read {
+            try TrackRecord.fetchAll($0, sql: """
+                SELECT track.* FROM track JOIN hiddenEntry h ON h.trackID = track.id WHERE h.playlistID = ? ORDER BY h.hiddenAt DESC
+                """, arguments: [playlistID])
+        }
+    }
+
+    /// Takes a track out of a playlist in Stickmate only. It stays out on every sync until unhidden.
+    public func hide(trackID: String, in playlistID: String) throws {
+        try db.write { db in
+            try db.execute(sql: "INSERT OR REPLACE INTO hiddenEntry (playlistID, trackID, hiddenAt) VALUES (?, ?, ?)",
+                           arguments: [playlistID, trackID, Date()])
+        }
+        let order = try trackIDs(in: playlistID).filter { $0 != trackID }
+        try setOrder(playlistID: playlistID, trackIDs: order)
+        try markRemoved([trackID])
+    }
+
+    public func unhide(trackID: String, in playlistID: String) throws {
+        try db.write { try $0.execute(sql: "DELETE FROM hiddenEntry WHERE playlistID = ? AND trackID = ?", arguments: [playlistID, trackID]) }
     }
 
     // MARK: Removed bin

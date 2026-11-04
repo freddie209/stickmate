@@ -48,8 +48,18 @@ struct TrackTable: View {
             if ids.count == 1, let id = ids.first, let t = model.tracks.first(where: { $0.id == id }) {
                 TrackMenu(track: t)
             }
-        } primaryAction: { ids in
+            if case .playlist = model.selection, !ids.isEmpty {
+                Divider()
+                Button(ids.count == 1 ? "Remove from This Playlist (Stickmate Only)" : "Remove \(ids.count) from This Playlist (Stickmate Only)") {
+                    model.removeFromPlaylistHere(Array(ids))
+                }
+            }
+        }
+ primaryAction: { ids in
             if let id = ids.first, let t = model.tracks.first(where: { $0.id == id }) { model.reveal(t) }
+        }
+        .onDeleteCommand {
+            if case .playlist = model.selection, !selection.isEmpty { model.removeFromPlaylistHere(Array(selection)) }
         }
     }
 }

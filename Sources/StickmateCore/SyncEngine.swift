@@ -41,7 +41,8 @@ public actor SyncEngine {
         rec.isSynced = rec.isSynced || synced
         try store.upsert(rec)
         try placeholderTracks(for: pl)
-        try store.setOrder(playlistID: pl.id, trackIDs: pl.trackIDs)
+        let hidden = try store.hiddenTrackIDs(in: pl.id)
+        try store.setOrder(playlistID: pl.id, trackIDs: pl.trackIDs.filter { !hidden.contains($0) })
         onChange(.playlists)
         return rec
     }
@@ -74,7 +75,9 @@ public actor SyncEngine {
                 removed.append(id)
             }
         }
-        let order = OrderMerge.merge(old: oldOrder, soundcloud: pl.trackIDs, gone: keepInPlace)
+        // Tracks you removed in Stickmate stay removed, whatever SoundCloud says.
+        let hidden = try store.hiddenTrackIDs(in: playlistID)
+        let order = OrderMerge.merge(old: oldOrder, soundcloud: pl.trackIDs, gone: keepInPlace).filter { !hidden.contains($0) }
         try store.setOrder(playlistID: playlistID, trackIDs: order)
         if !removed.isEmpty {
             try store.markRemoved(removed)

@@ -427,6 +427,25 @@ final class AppModel: ObservableObject {
         }
     }
 
+    // MARK: - Remove in Stickmate only
+
+    /// Takes tracks out of the selected playlist here (and in rekordbox), never on SoundCloud or Spotify.
+    func removeFromPlaylistHere(_ ids: [String]) {
+        guard case .playlist(let pid) = selection else { return }
+        for id in ids { try? store.hide(trackID: id, in: pid) }
+        let n = ids.count
+        banner = "Removed \(n) track\(n == 1 ? "" : "s") from this playlist in Stickmate only — SoundCloud is unchanged. To undo, right-click the playlist → Removed in Stickmate…"
+        reload()
+        scheduleRekordboxUpdate()
+    }
+
+    func putBack(_ id: String, in pid: String) {
+        try? store.unhide(trackID: id, in: pid)
+        Task { await sync(pid) }     // puts it back in SoundCloud's order (needs internet)
+    }
+
+    @Published var hiddenSheetFor: PlaylistRecord?
+
     func retry(_ t: TrackRecord) { Task { await engine.retry(trackID: t.id); reload() } }
 
     func attach(file: URL, to t: TrackRecord) {
