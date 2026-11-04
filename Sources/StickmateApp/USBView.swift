@@ -66,6 +66,9 @@ struct USBView: View {
         }
         .navigationTitle(volume.name)
         .navigationSubtitle("\(volume.formatName) · \(volume.freeBytes.sizeText) free of \(volume.capacityBytes.sizeText)")
+        .sheet(isPresented: Binding(get: { usb.stepNeedsSheet }, set: { if !$0 { usb.dismissStep() } })) {
+            ScrollView { stepSheet.padding(20) }.frame(width: 560, height: 380)
+        }
         .sheet(isPresented: $showSavePreset) { savePresetSheet }
         .sheet(isPresented: $showFormat) { formatSheet }
         .task(id: volume.id) { await usb.read(volume) }
@@ -121,10 +124,35 @@ struct USBView: View {
         .fixedSize()
     }
 
+    /// One-line status under the list (working / failed). The bigger steps open as a sheet.
     @ViewBuilder
     private var stepView: some View {
         switch usb.step {
-        case .idle:
+        case .working(let what):
+            HStack {
+                ProgressView().controlSize(.small)
+                Text(what)
+                if let p = usb.progress { Text("\(p.done) of \(p.total)").monospacedDigit().foregroundStyle(.secondary) }
+                Spacer()
+            }
+            .padding(12)
+        case .failed(let why):
+            HStack {
+                Image(systemName: "xmark.octagon.fill").foregroundStyle(.red)
+                Text(why).lineLimit(3)
+                Spacer()
+                Button("OK") { usb.step = .idle }
+            }
+            .padding(12)
+        default:
+            EmptyView()
+        }
+    }
+
+    @ViewBuilder
+    private var stepSheet: some View {
+        switch usb.step {
+        case .idle, .working, .failed:
             EmptyView()
         case .working(let what):
             HStack {

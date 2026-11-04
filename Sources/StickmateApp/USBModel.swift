@@ -24,6 +24,15 @@ final class USBModel: ObservableObject {
     }
 
     @Published var volumes: [USBVolume] = []
+
+    var stepNeedsSheet: Bool {
+        switch step {
+        case .confirmClear, .exportInRekordbox, .checked: true
+        default: false
+        }
+    }
+
+    func dismissStep() { step = .idle }
     @Published var contents: [String: USBContents] = [:]          // by volume id
     @Published var step: Step = .idle
     @Published var progress: (done: Int, total: Int)?
