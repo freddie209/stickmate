@@ -62,6 +62,13 @@ public struct TrackRecord: Codable, Hashable, Sendable, Identifiable, FetchableR
 
     public var key: MusicalKey? { keyCamelot.flatMap(MusicalKey.init(parsing:)) }
     public var hasFile: Bool { file != nil }
+    /// SoundCloud won't give us this one (label DRM or Go+ preview only).
+    public var isLockedStatus: Bool {
+        switch status {
+        case .unavailable, .previewOnly: true
+        default: false
+        }
+    }
     /// Something the user may want to do something about.
     public var needsAttention: Bool {
         if hasFile { return note != nil }
@@ -74,6 +81,26 @@ public struct TrackRecord: Codable, Hashable, Sendable, Identifiable, FetchableR
         quality = t.quality; file = t.file; status = t.status; note = t.note
         externalDownloadURL = t.externalDownloadURL?.absoluteString; self.artworkURL = artworkURL; updatedAt = t.updatedAt
         removedAt = nil; goneFromSoundCloud = false
+    }
+}
+
+/// A copy of a locked track found elsewhere, waiting for the user's OK.
+public struct MatchRecord: Codable, Hashable, Sendable, FetchableRecord, PersistableRecord {
+    public static let databaseTableName = "altMatch"
+    public var trackID: String
+    public var rank: Int                  // 0 = best
+    public var source: String             // "youtube" / "bandcamp"
+    public var url: String
+    public var title: String
+    public var channel: String
+    public var durationSeconds: Double?
+    public var strong: Bool
+    public var note: String?              // why it's only "possible"
+    public var searchedAt: Date
+
+    public var candidate: AltCandidate {
+        AltCandidate(source: AltCandidate.Source(rawValue: source) ?? .youtube, url: url, title: title,
+                     channel: channel, durationSeconds: durationSeconds)
     }
 }
 
@@ -156,6 +183,26 @@ public final class LibraryStore: Sendable {
             try db.alter(table: "track") { t in
                 t.add(column: "removedAt", .datetime)
                 t.add(column: "goneFromSoundCloud", .boolean).notNull().defaults(to: false)
+            }
+        }
+        migrator.registerMigration("v3-matches") { db in
+            try db.create(table: "altMatch") { t in
+                t.column("trackID", .text).notNull()
+                t.column("rank", .integer).notNull()
+                t.column("source", .text).notNull()
+                t.column("url", .text).notNull()
+                t.column("title", .text).notNull()
+                t.column("channel", .text).notNull()
+                t.column("durationSeconds", .double)
+                t.column("strong", .boolean).notNull()
+                t.column("note", .text)
+                t.column("searchedAt", .datetime).notNull()
+                t.primaryKey(["trackID", "rank"])
+            }
+            // A search that found nothing still counts as "searched" (so we don't search again every sync).
+            try db.create(table: "matchSearch") { t in
+                t.primaryKey("trackID", .text)
+                t.column("searchedAt", .datetime).notNull()
             }
         }
         try migrator.migrate(db)
@@ -277,6 +324,38 @@ public final class LibraryStore: Sendable {
     public func expiredRemoved(days: Int, now: Date = Date()) throws -> [TrackRecord] {
         let cutoff = now.addingTimeInterval(-Double(days) * 86_400)
         return try removedTracks().filter { ($0.removedAt ?? now) < cutoff }
+    }
+
+    // MARK: Matches ("find elsewhere" results waiting for approval)
+
+    public func saveMatches(_ m: [MatchRecord], for trackID: String, at date: Date = Date()) throws {
+        try db.write { db in
+            try db.execute(sql: "DELETE FROM altMatch WHERE trackID = ?", arguments: [trackID])
+            for r in m { try r.insert(db) }
+            try db.execute(sql: "INSERT OR REPLACE INTO matchSearch (trackID, searchedAt) VALUES (?, ?)", arguments: [trackID, date])
+        }
+    }
+
+    public func matches(for trackID: String) throws -> [MatchRecord] {
+        try db.read { try MatchRecord.filter(Column("trackID") == trackID).order(Column("rank")).fetchAll($0) }
+    }
+
+    public func clearMatches(for trackID: String) throws {
+        try db.write { try $0.execute(sql: "DELETE FROM altMatch WHERE trackID = ?", arguments: [trackID]) }
+    }
+
+    /// When this track was last searched for, if ever.
+    public func lastSearched(_ trackID: String) throws -> Date? {
+        try db.read { try Date.fetchOne($0, sql: "SELECT searchedAt FROM matchSearch WHERE trackID = ?", arguments: [trackID]) }
+    }
+
+    /// Locked tracks in synced playlists that have a match waiting, best match first.
+    public func pendingReview() throws -> [(track: TrackRecord, matches: [MatchRecord])] {
+        let locked = try allSyncedTracks().filter { !$0.hasFile }
+        return try locked.compactMap { t in
+            let m = try matches(for: t.id)
+            return m.isEmpty ? nil : (t, m)
+        }
     }
 
     // MARK: Log

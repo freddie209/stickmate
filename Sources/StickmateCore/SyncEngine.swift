@@ -110,6 +110,62 @@ public actor SyncEngine {
         r.lastSyncedAt = Date()
         try store.upsert(r)
         onChange(.playlists)
+        await searchLockedTracks(in: playlistID)
+    }
+
+    // MARK: Find elsewhere, in the background
+
+    /// Searches for copies of locked tracks that haven't been searched recently. Results wait in Review;
+    /// nothing is downloaded without approval.
+    public func searchLockedTracks(in playlistID: String, maxSearches: Int = 25) async {
+        guard let tracks = try? store.tracks(in: playlistID) else { return }
+        let recent = Date().addingTimeInterval(-7 * 86_400)
+        var done = 0
+        for t in tracks where !t.hasFile && t.isLockedStatus {
+            if let last = try? store.lastSearched(t.id), last > recent { continue }
+            guard done < maxSearches else { break }
+            done += 1
+            let offered: [AltSourceFinder.Result]
+            do {
+                offered = try await findElsewhere(trackID: t.id).offered
+            } catch {
+                store.log("\(t.artist) – \(t.title)", "Couldn't search for a copy: \((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)", trackID: t.id)
+                continue
+            }
+            let recs = offered.prefix(3).enumerated().map { i, r in
+                MatchRecord(trackID: t.id, rank: i, source: r.candidate.source.rawValue, url: r.candidate.url,
+                            title: r.candidate.title, channel: r.candidate.channel, durationSeconds: r.candidate.durationSeconds,
+                            strong: r.verdict == .strong,
+                            note: { if case .possible(let why) = r.verdict { return why }; return nil }(),
+                            searchedAt: Date())
+            }
+            try? store.saveMatches(Array(recs), for: t.id)
+            onChange(.track(t.id))
+        }
+    }
+
+    /// Uses the best match for every locked track whose best match is "strong". Returns how many were saved.
+    public func approveAllStrong() async -> Int {
+        guard let pending = try? store.pendingReview() else { return 0 }
+        var n = 0
+        for (t, m) in pending {
+            guard let best = m.first, best.strong else { continue }
+            onChange(.working(trackID: t.id, true))
+            try? await attach(candidate: best.candidate, toTrack: t.id)
+            if (try? store.track(t.id))?.hasFile == true {
+                try? store.clearMatches(for: t.id)
+                n += 1
+            }
+        }
+        return n
+    }
+
+    /// A playable link for previewing a match inside the app (audio only, nothing saved).
+    public func previewURL(for candidate: AltCandidate) async throws -> URL {
+        let out = try await client.ytdlp(["-g", "-f", "bestaudio[ext=m4a]/bestaudio", "--no-playlist", candidate.url])
+        guard let line = String(decoding: out.stdout, as: UTF8.self).split(separator: "\n").first,
+              let url = URL(string: String(line)) else { throw StickmateError.badResponse("No preview available") }
+        return url
     }
 
     /// Unticks a playlist. If `deleteFiles`, removes files of tracks that aren't in any other synced playlist.
@@ -177,6 +233,7 @@ public actor SyncEngine {
         let info = try await fullInfo(id)
         let lt = await processor.attach(candidate: candidate, to: info)
         await Self.save(lt, store: store, settings: settings, onChange: onChange)
+        if lt.status == .downloaded { try? store.clearMatches(for: id) }
     }
 
     /// Uses a file the user dragged onto the track (e.g. bought, or from a download gate).

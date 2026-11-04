@@ -22,7 +22,9 @@ struct MainView: View {
                 if let banner = model.banner {
                     BannerView(text: banner) { model.banner = nil }
                 }
-                if model.visibleTracks.isEmpty {
+                if model.selection == .review {
+                    if model.review.isEmpty { EmptyLibraryView() } else { ReviewView() }
+                } else if model.visibleTracks.isEmpty {
                     EmptyLibraryView()
                 } else {
                     TrackTable()
@@ -97,6 +99,10 @@ struct Sidebar: View {
         List(selection: $model.selection) {
             Section("Library") {
                 row("All Tracks", "music.note", model.counts.all).tag(SidebarItem.allTracks)
+                if !model.review.isEmpty {
+                    row("Review Matches", "checkmark.seal", model.review.count).tag(SidebarItem.review)
+                        .help("Copies found for locked tracks, waiting for your OK")
+                }
                 row("Needs Attention", "exclamationmark.circle", model.counts.attention).tag(SidebarItem.needsAttention)
                 row("Low Quality", "waveform.badge.minus", model.counts.low).tag(SidebarItem.lowQuality)
                 if model.counts.removed > 0 {

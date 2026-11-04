@@ -90,6 +90,15 @@ struct MenuBarView: View {
                     }
                 }
             }
+            if let rb = model.rekordboxStatus {
+                Label(rb, systemImage: "opticaldisc").font(.caption).foregroundStyle(.secondary)
+            }
+            if !model.review.isEmpty {
+                Button("Review \(model.review.count) Found Track\(model.review.count == 1 ? "" : "s")…") {
+                    model.selection = .review
+                    open()
+                }
+            }
             Divider()
             if model.signInNeeded {
                 Button("Reconnect SoundCloud…") { model.reconnect() }.buttonStyle(.borderedProminent)
@@ -273,6 +282,21 @@ struct SettingsView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             .tabItem { Label("Sync", systemImage: "arrow.triangle.2.circlepath") }
+
+            Form {
+                Toggle("Keep the Stickmate folder in rekordbox up to date", isOn: $model.updateRekordbox)
+                Text("After each sync, your synced playlists are copied into rekordbox (in a folder called Stickmate), in order. Your own rekordbox playlists are never touched, and rekordbox's library is backed up before every change. If rekordbox is open, Stickmate waits until you quit it.")
+                    .font(.caption).foregroundStyle(.secondary)
+                if let status = model.rekordboxStatus {
+                    LabeledContent("Last update", value: status)
+                }
+                Button("Update rekordbox Now") { Task { await model.updateRekordboxNow(force: true) } }
+                    .disabled(!RekordboxUpdater.isInstalled)
+                if !RekordboxUpdater.isInstalled {
+                    Text("rekordbox 7 isn't installed. Get it free from rekordbox.com.").font(.caption).foregroundStyle(.orange)
+                }
+            }
+            .tabItem { Label("rekordbox", systemImage: "opticaldisc") }
 
             Form {
                 LabeledContent("SoundCloud") {

@@ -105,7 +105,10 @@ public struct SoundCloudClient: Sendable {
             base += ["--ffmpeg-location", ffmpeg.deletingLastPathComponent().path]
         }
         var configFile: URL?
-        if let token = oauthToken, !token.isEmpty {
+        // The SoundCloud login is only for SoundCloud. Sending it with a YouTube search or download
+        // makes yt-dlp try to log in to YouTube with it, which fails.
+        let forSoundCloud = !args.contains { $0.hasPrefix("ytsearch") || $0.contains("youtube.com") || $0.contains("youtu.be") || $0.contains("bandcamp.com") }
+        if forSoundCloud, let token = oauthToken, !token.isEmpty {
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("stickmate-\(UUID().uuidString).conf")
             let contents = "--username oauth\n--password \"\(token)\"\n"
             FileManager.default.createFile(atPath: url.path, contents: Data(contents.utf8),

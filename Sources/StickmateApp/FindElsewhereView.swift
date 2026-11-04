@@ -92,6 +92,7 @@ struct FindElsewhereView: View {
                 Task {
                     try? await model.engine.attach(candidate: r.candidate, toTrack: track.id)
                     model.reload()
+                    model.scheduleRekordboxUpdate()
                     saving = nil
                     dismiss()
                 }

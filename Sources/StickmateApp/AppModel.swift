@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import Foundation
 import ServiceManagement
 import StickmateCore
@@ -6,7 +7,7 @@ import SwiftUI
 @preconcurrency import UserNotifications
 
 enum SidebarItem: Hashable {
-    case allTracks, needsAttention, lowQuality, removed
+    case allTracks, needsAttention, lowQuality, removed, review
     case playlist(String)
 }
 
@@ -22,6 +23,16 @@ final class AppModel: ObservableObject {
     @Published var selection: SidebarItem? = .allTracks
     @Published var tracks: [TrackRecord] = []
     @Published var counts = (all: 0, attention: 0, low: 0, removed: 0)
+    @Published var review: [(track: TrackRecord, matches: [MatchRecord])] = []
+    @Published var approving = false
+    @Published var previewing: String?
+    private var player: AVPlayer?
+
+    // rekordbox
+    @AppStorage("updateRekordbox") var updateRekordbox = true
+    @Published var rekordboxStatus: String?
+    private var rekordboxPending = false
+    private var rekordboxUpdateScheduled = false
     @Published var search = ""
 
     // Activity
@@ -82,6 +93,7 @@ final class AppModel: ObservableObject {
             if syncOnOpen { await runSyncAll(auto: true) }
         }
         startScheduler()
+        watchRekordboxQuit()
     }
 
     // MARK: - Automatic sync
@@ -123,6 +135,95 @@ final class AppModel: ObservableObject {
         currentSyncTitle = nil
         _ = try? await engine.purgeRemovedBin()
         reload()
+        await updateRekordboxNow()
+    }
+
+    // MARK: - rekordbox
+
+    /// Updates the Stickmate folder in rekordbox (if rekordbox is installed and closed).
+    func updateRekordboxNow(force: Bool = false) async {
+        guard updateRekordbox, RekordboxUpdater.isInstalled else { return }
+        let updater = RekordboxUpdater(store: store, musicDirectory: settings.musicDirectory)
+        let outcome = await updater.update(rekordboxRunning: RekordboxUpdater.isRunning, force: force)
+        rekordboxStatus = outcome.message
+        switch outcome {
+        case .rekordboxOpen: rekordboxPending = true
+        case .updated: rekordboxPending = false; banner = outcome.message
+        case .failed: rekordboxPending = false; banner = outcome.message; store.log("rekordbox", outcome.message)
+        default: rekordboxPending = false
+        }
+    }
+
+    /// Several changes in a row (approving tracks) → one rekordbox update a few seconds later.
+    func scheduleRekordboxUpdate() {
+        guard !rekordboxUpdateScheduled else { return }
+        rekordboxUpdateScheduled = true
+        Task {
+            try? await Task.sleep(for: .seconds(4))
+            rekordboxUpdateScheduled = false
+            await updateRekordboxNow()
+        }
+    }
+
+    private func watchRekordboxQuit() {
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main) { [weak self] note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            guard app?.bundleIdentifier == RekordboxUpdater.bundleID else { return }
+            Task { @MainActor in
+                guard let self, self.rekordboxPending else { return }
+                try? await Task.sleep(for: .seconds(3))      // let rekordbox finish writing its library
+                await self.updateRekordboxNow()
+            }
+        }
+    }
+
+    // MARK: - Review matches
+
+    func approveAllStrong() {
+        guard !approving else { return }
+        approving = true
+        stopPreview()
+        Task {
+            let n = await engine.approveAllStrong()
+            approving = false
+            banner = n == 0 ? "No strong matches to approve." : "Saved \(n) track\(n == 1 ? "" : "s"). They're marked “From YouTube”."
+            reload()
+            if review.isEmpty, selection == .review { selection = .needsAttention }
+            scheduleRekordboxUpdate()
+        }
+    }
+
+    func use(_ match: MatchRecord, for t: TrackRecord) {
+        stopPreview()
+        Task {
+            try? await engine.attach(candidate: match.candidate, toTrack: t.id)
+            reload()
+            if review.isEmpty, selection == .review { selection = .needsAttention }
+            scheduleRekordboxUpdate()
+        }
+    }
+
+    func togglePreview(_ match: MatchRecord) {
+        if previewing == match.url { stopPreview(); return }
+        stopPreview()
+        previewing = match.url
+        Task {
+            do {
+                let url = try await engine.previewURL(for: match.candidate)
+                guard previewing == match.url else { return }
+                player = AVPlayer(url: url)
+                player?.play()
+            } catch {
+                previewing = nil
+                banner = "Couldn't play a preview: \(friendly(error))"
+            }
+        }
+    }
+
+    func stopPreview() {
+        player?.pause()
+        player = nil
+        previewing = nil
     }
 
     // MARK: - Sign-in expired
@@ -196,9 +297,11 @@ final class AppModel: ObservableObject {
         playlists = (try? store.playlists()) ?? []
         let all = (try? store.allSyncedTracks()) ?? []
         let removed = (try? store.removedTracks()) ?? []
+        review = (try? store.pendingReview()) ?? []
         counts = (all.count, all.filter(\.needsAttention).count, all.filter { $0.quality?.isLowQuality ?? false }.count, removed.count)
         switch selection ?? .allTracks {
         case .removed: tracks = removed
+        case .review: tracks = review.map(\.track)
         case .allTracks: tracks = all
         case .needsAttention: tracks = all.filter(\.needsAttention)
         case .lowQuality: tracks = all.filter { $0.quality?.isLowQuality ?? false }
@@ -239,6 +342,7 @@ final class AppModel: ObservableObject {
         case .needsAttention: "Needs Attention"
         case .lowQuality: "Low Quality"
         case .removed: "Removed"
+        case .review: "Review Matches"
         case .playlist(let id): playlists.first { $0.id == id }?.title ?? "Playlist"
         }
     }
@@ -325,6 +429,8 @@ final class AppModel: ObservableObject {
             reload()
             if let updated = try? store.track(t.id), case .failed(let why) = updated.status, updated.file == nil {
                 banner = why
+            } else {
+                scheduleRekordboxUpdate()
             }
         }
     }

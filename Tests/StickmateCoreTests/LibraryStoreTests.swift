@@ -103,3 +103,27 @@ struct Phase2RuleTests {
         #expect(try s.removedTracks().isEmpty)
     }
 }
+
+struct MatchStoreTests {
+    @Test func pendingReviewListsLockedTracksWithMatches() throws {
+        let s = try LibraryStore.inMemory()
+        try s.upsert(PlaylistRecord(id: "p", title: "P", url: "x", uploader: nil, artworkURL: nil, kind: .mine, trackCount: 0, isSynced: true))
+        var locked = TrackRecord(LibraryTrack(soundcloudID: "1", url: "u", artist: "A", title: "Locked", version: nil, uploader: "U",
+                                              durationSeconds: 300, status: .unavailable("DRM"), externalDownloadURL: nil, updatedAt: Date()))
+        locked.file = nil
+        var fine = locked; fine.id = "2"; fine.file = "Tracks/x.m4a"; fine.status = .downloaded
+        try s.upsert(locked); try s.upsert(fine)
+        try s.setOrder(playlistID: "p", trackIDs: ["1", "2"])
+        #expect(try s.pendingReview().isEmpty)
+        #expect(try s.lastSearched("1") == nil)
+        let m = MatchRecord(trackID: "1", rank: 0, source: "youtube", url: "https://y/1", title: "A - Locked", channel: "A",
+                            durationSeconds: 300, strong: true, note: nil, searchedAt: Date())
+        try s.saveMatches([m], for: "1")
+        #expect(try s.pendingReview().map(\.track.id) == ["1"])
+        #expect(try s.lastSearched("1") != nil)
+        // A search that found nothing still counts as searched, but isn't in Review.
+        try s.saveMatches([], for: "1")
+        #expect(try s.pendingReview().isEmpty)
+        #expect(try s.lastSearched("1") != nil)
+    }
+}
