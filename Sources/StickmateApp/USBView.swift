@@ -39,7 +39,9 @@ struct USBView: View {
                                 if usb.contents[volume.id]?.playlistNames.contains(p.title) == true {
                                     Text("on the stick").font(.caption).foregroundStyle(.green)
                                 }
-                                Text("\(p.trackCount) tracks · \(USBManager.bytesNeeded(trackFiles: usb.files(for: [p.id])).sizeText)")
+                                let ready = usb.files(for: [p.id]).count
+                                Text("\(ready == p.trackCount ? "\(ready) tracks" : "\(ready) of \(p.trackCount) ready") · \(USBManager.bytesNeeded(trackFiles: usb.files(for: [p.id])).sizeText)")
+                                    .help(ready == p.trackCount ? "" : "\(p.trackCount - ready) track(s) have no file yet (locked or not downloaded), so they can't go on the stick.")
                                     .font(.callout).foregroundStyle(.secondary).monospacedDigit()
                             }
                         }
@@ -82,7 +84,8 @@ struct USBView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(volume.name).font(.title2.weight(.semibold))
                 if let c = usb.contents[volume.id], c.hasRekordboxData {
-                    Text("rekordbox library on the stick: \(c.playlistNames.count) playlists, \(c.trackCount) tracks")
+                    let n = c.playlistNames.count
+                    Text("rekordbox library on the stick: \(n) playlist\(n == 1 ? "" : "s"), \(c.trackCount) track\(c.trackCount == 1 ? "" : "s")")
                         .font(.callout).foregroundStyle(.secondary)
                 } else {
                     Text("No rekordbox library on this stick yet").font(.callout).foregroundStyle(.secondary)
