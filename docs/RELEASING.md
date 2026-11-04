@@ -3,7 +3,7 @@
 ## One-time setup
 
 1. Create a free GitHub account and a **public** repository called `stickmate`. It has to be public so the download page and releases work for free.
-2. Put your GitHub username in `release.config` (replace `YOUR-GITHUB-NAME`), and in `docs/index.html` (three links).
+2. Put your GitHub username in `release.config` (replace `freddie209`), and in `docs/index.html` (three links).
 3. Push the code: `git remote add origin https://github.com/<you>/stickmate.git && git push -u origin main`
 4. Turn on the download page: GitHub → repository → **Settings → Pages** → Source: *Deploy from a branch*, Branch: `main`, folder: `/docs`. The page will be at `https://<you>.github.io/stickmate/`. **That's the link you send.**
 5. Sign in to the `gh` command-line tool once: `gh auth login`.
