@@ -182,6 +182,45 @@ fn run(args: &[String]) -> Result<String> {
             }
             Ok(serde_json::to_string(&out)?)
         }
+        Some("usb-read") => {
+            // What rekordbox put on a USB stick: playlists (in order) from its OneLibrary database.
+            // Reads a temporary copy so nothing is ever written to the stick.
+            let root = PathBuf::from(arg(args, "--path").ok_or_else(|| anyhow!("--path is required"))?);
+            let rb = root.join("PIONEER").join("rekordbox");
+            let one = rb.join("exportLibrary.db");
+            let legacy = rb.join("export.pdb");
+            let mut playlists = vec![];
+            let mut track_count = 0usize;
+            if one.exists() {
+                let tmp = std::env::temp_dir().join(format!("stickmate-usb-{}.db", std::process::id()));
+                std::fs::copy(&one, &tmp).context("Couldn't read the stick's rekordbox library")?;
+                let result = (|| -> Result<()> {
+                    let lib = rbox::onelib::OneLibrary::from_path(&tmp)?;
+                    track_count = lib.get_contents()?.len();
+                    let all = lib.get_playlists()?;
+                    let names: HashMap<i64, String> = all.iter().map(|p| (p.id, p.name.clone())).collect();
+                    for p in &all {
+                        let folder = format!("{:?}", p.attribute).to_lowercase().contains("folder");
+                        let songs: Vec<String> = if folder { vec![] } else {
+                            lib.get_playlist_contents(p.id)?.into_iter().map(|c| c.title.unwrap_or(c.path)).collect()
+                        };
+                        playlists.push(serde_json::json!({
+                            "id": p.id, "name": p.name, "folder": folder, "parent": names.get(&p.parent_id),
+                            "songs": songs,
+                        }));
+                    }
+                    Ok(())
+                })();
+                for ext in ["", "-wal", "-shm"] {
+                    let _ = std::fs::remove_file(format!("{}{}", tmp.display(), ext));
+                }
+                result?;
+            }
+            Ok(serde_json::json!({
+                "hasOneLibrary": one.exists(), "hasLegacyLibrary": legacy.exists(),
+                "trackCount": track_count, "playlists": playlists,
+            }).to_string())
+        }
         Some("backup") => {
             let path = db_path(args)?;
             let dest = arg(args, "--dest").ok_or_else(|| anyhow!("--dest is required"))?;
@@ -203,13 +242,17 @@ fn run(args: &[String]) -> Result<String> {
             let backup_dir = arg(args, "--backup-dir").ok_or_else(|| anyhow!("--backup-dir is required"))?;
             let plan: Plan =
                 serde_json::from_slice(&std::fs::read(&plan_path)?).context("The plan file isn't valid")?;
-            if rbox::core::process::is_rekordbox_running() {
+            let path = db_path(args)?;
+            // Writing to a *copy* (tests) is allowed while rekordbox is open; the real library never is.
+            let real = rbox::core::locate::locate_library().map(|l| l.db_path).ok();
+            let is_copy = arg(args, "--db").is_some() && real.as_ref().map_or(true, |r| r != &path);
+            if rbox::core::process::is_rekordbox_running() && !is_copy {
                 bail!("REKORDBOX_RUNNING: Quit rekordbox so Stickmate can update it.");
             }
-            let path = db_path(args)?;
             // Backup first — always.
             let backup_to = backup(&path, Path::new(&backup_dir), 10)?;
             let (mut db, _) = open(args)?;
+            if is_copy { db.set_unsafe_writes(true); }
             let mut result = apply(&mut db, &plan)?;
             result.backup = backup_to.display().to_string();
             Ok(serde_json::to_string(&result)?)

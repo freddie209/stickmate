@@ -35,8 +35,13 @@ public struct RekordboxUpdater: Sendable {
         var rootFolderId: String?
         var ownedIds: [String] = []
         var playlistIds: [String: String] = [:]
+        var usbFolderId: String?
+        var usbMirrorIds: [String: String]?
         var planHash: String?
     }
+
+    /// Name of the folder (inside "Stickmate" in rekordbox) that holds exactly the playlists ticked for the USB.
+    public static let usbFolderName = "USB"
 
     let store: LibraryStore
     let musicDirectory: URL
@@ -66,16 +71,18 @@ public struct RekordboxUpdater: Sendable {
     }
 
     /// Brings rekordbox up to date. Safe to call often: does nothing when nothing changed.
-    public func update(rekordboxRunning: Bool, force: Bool = false) async -> Outcome {
+    /// - Parameter usbTicked: Stickmate playlist IDs ticked for the USB, in order (nil = leave the USB folder alone).
+    public func update(rekordboxRunning: Bool, force: Bool = false, usbTicked: [String]? = nil) async -> Outcome {
         guard Self.isInstalled else { return .notInstalled }
         guard let helper = Self.helperURL() else { return .failed("the rekordbox helper is missing — reinstall Stickmate") }
         var state = (try? JSONDecoder().decode(State.self, from: Data(contentsOf: stateURL))) ?? State()
 
         let plan: [String: Any]
-        do { plan = try buildPlan(state: state) } catch { return .failed(error.localizedDescription) }
+        do { plan = try buildPlan(state: state, usbTicked: usbTicked) } catch { return .failed(error.localizedDescription) }
         let planData = try! JSONSerialization.data(withJSONObject: plan, options: [.sortedKeys])
         // Hash only the content (not the IDs) so "nothing changed" is detected reliably.
-        let hash = SHA256.hash(data: try! JSONSerialization.data(withJSONObject: plan["playlists"] ?? [], options: [.sortedKeys]))
+        let hashInput: [String: Any] = ["playlists": plan["playlists"] ?? [], "usb": usbTicked ?? []]
+        let hash = SHA256.hash(data: try! JSONSerialization.data(withJSONObject: hashInput, options: [.sortedKeys]))
             .map { String(format: "%02x", $0) }.joined()
         if !force, hash == state.planHash { return .noChanges }
         if rekordboxRunning { return .rekordboxOpen }
@@ -96,6 +103,10 @@ public struct RekordboxUpdater: Sendable {
             state.rootFolderId = obj["rootFolderId"] as? String
             state.ownedIds = obj["ownedIds"] as? [String] ?? state.ownedIds
             state.playlistIds = obj["playlistIds"] as? [String: String] ?? state.playlistIds
+            if usbTicked != nil {
+                state.usbFolderId = obj["usbFolderId"] as? String ?? state.usbFolderId
+                state.usbMirrorIds = obj["usbMirrorIds"] as? [String: String] ?? state.usbMirrorIds
+            }
             state.planHash = hash
             try JSONEncoder().encode(state).write(to: stateURL, options: .atomic)
             let added = obj["songsAdded"] as? Int ?? 0, removed = obj["songsRemoved"] as? Int ?? 0
@@ -111,7 +122,7 @@ public struct RekordboxUpdater: Sendable {
 
     /// What the Stickmate folder in rekordbox should contain: every synced playlist, in order,
     /// with the tracks that have a file.
-    func buildPlan(state: State) throws -> [String: Any] {
+    func buildPlan(state: State, usbTicked: [String]? = nil) throws -> [String: Any] {
         let playlists = try store.playlists().filter(\.isSynced)
         let items: [[String: Any]] = try playlists.map { p in
             let tracks: [[String: Any]] = try store.tracks(in: p.id).compactMap { t in
@@ -129,6 +140,14 @@ public struct RekordboxUpdater: Sendable {
         }
         var plan: [String: Any] = ["rootFolderName": "Stickmate", "ownedIds": state.ownedIds, "playlists": items]
         if let root = state.rootFolderId { plan["rootFolderId"] = root }
+        // Keep the USB folder as it was unless new ticks are given.
+        let ticks = usbTicked ?? state.usbMirrorIds.map { m in playlists.map(\.id).filter { m[$0] != nil } }
+        if let ticks {
+            var usb: [String: Any] = ["name": Self.usbFolderName, "playlistKeys": ticks.filter { id in playlists.contains { $0.id == id } },
+                                      "mirrorIds": state.usbMirrorIds ?? [:]]
+            if let id = state.usbFolderId { usb["rekordboxId"] = id }
+            plan["usbFolder"] = usb
+        }
         return plan
     }
 }

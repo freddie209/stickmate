@@ -8,6 +8,7 @@ import SwiftUI
 
 enum SidebarItem: Hashable {
     case allTracks, needsAttention, lowQuality, removed, review
+    case usb(String)
     case playlist(String)
 }
 
@@ -310,6 +311,7 @@ final class AppModel: ObservableObject {
         switch selection ?? .allTracks {
         case .removed: tracks = removed
         case .review: tracks = review.map(\.track)
+        case .usb: tracks = []
         case .allTracks: tracks = all
         case .needsAttention: tracks = all.filter(\.needsAttention)
         case .lowQuality: tracks = all.filter { $0.quality?.isLowQuality ?? false }
@@ -351,6 +353,7 @@ final class AppModel: ObservableObject {
         case .lowQuality: "Low Quality"
         case .removed: "Removed"
         case .review: "Review Matches"
+        case .usb: "USB"
         case .playlist(let id): playlists.first { $0.id == id }?.title ?? "Playlist"
         }
     }

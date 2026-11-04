@@ -1,0 +1,234 @@
+import AppKit
+import Foundation
+
+/// A USB stick (or SD card) plugged into the Mac.
+public struct USBVolume: Identifiable, Hashable, Sendable {
+    public var id: String { url.path }
+    public var url: URL
+    public var name: String
+    /// File system as macOS reports it: "msdos" (FAT32), "exfat", "hfs", "apfs", "ntfs"…
+    public var format: String
+    public var capacityBytes: Int64
+    public var freeBytes: Int64
+    public var uuid: String?
+
+    /// What the OPUS-QUAD (and other current Pioneer/AlphaTheta decks) can read.
+    public var isDeckCompatible: Bool { ["msdos", "exfat", "hfs"].contains(format.lowercased()) }
+
+    public var formatName: String {
+        switch format.lowercased() {
+        case "msdos": "FAT32"
+        case "exfat": "exFAT"
+        case "hfs": "Mac OS Extended"
+        case "apfs": "APFS"
+        case "ntfs": "NTFS (Windows)"
+        default: format
+        }
+    }
+}
+
+/// What rekordbox has put on a stick.
+public struct USBContents: Sendable, Equatable {
+    public struct Playlist: Sendable, Equatable {
+        public var name: String
+        public var isFolder: Bool
+        public var parent: String?
+        public var songs: [String]
+    }
+    public var hasOneLibrary: Bool
+    public var hasLegacyLibrary: Bool
+    public var trackCount: Int
+    public var playlists: [Playlist]
+
+    public static let empty = USBContents(hasOneLibrary: false, hasLegacyLibrary: false, trackCount: 0, playlists: [])
+
+    /// Names of the (non-folder) playlists on the stick.
+    public var playlistNames: Set<String> { Set(playlists.filter { !$0.isFolder }.map(\.name)) }
+    public var hasRekordboxData: Bool { hasOneLibrary || hasLegacyLibrary }
+}
+
+/// What to do to make the stick match the ticks.
+public struct USBPlan: Equatable, Sendable {
+    public var toAdd: [String]          // ticked, not on the stick yet
+    public var leftovers: [String]      // on the stick, not ticked → stick must be cleared first
+    public var alreadyThere: [String]
+    public var needsClear: Bool { !leftovers.isEmpty }
+
+    /// - Parameters:
+    ///   - ticked: names of the playlists you ticked, in order.
+    ///   - onStick: names of playlists rekordbox has on the stick.
+    public init(ticked: [String], onStick: Set<String>) {
+        toAdd = ticked.filter { !onStick.contains($0) }
+        alreadyThere = ticked.filter { onStick.contains($0) }
+        let t = Set(ticked)
+        // Stickmate's own folder names on the stick aren't leftovers.
+        leftovers = onStick.filter { !t.contains($0) }.sorted()
+    }
+}
+
+public enum USBManager {
+    /// Removable volumes currently mounted (USB sticks, SD cards).
+    public static func removableVolumes() -> [USBVolume] {
+        let keys: [URLResourceKey] = [.volumeIsRemovableKey, .volumeIsEjectableKey, .volumeIsInternalKey, .volumeLocalizedNameKey,
+                                      .volumeTotalCapacityKey, .volumeAvailableCapacityKey, .volumeTypeNameKey, .volumeUUIDStringKey]
+        let urls = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: keys, options: [.skipHiddenVolumes]) ?? []
+        return urls.compactMap { url in
+            guard let v = try? url.resourceValues(forKeys: Set(keys)) else { return nil }
+            let removable = (v.volumeIsRemovable ?? false) || (v.volumeIsEjectable ?? false)
+            guard removable, v.volumeIsInternal != true, url.path.hasPrefix("/Volumes/") else { return nil }
+            // Skip disk images (e.g. an opened .dmg) — they're "ejectable" too.
+            if (v.volumeTypeName ?? "").lowercased() == "hfs", url.path.contains("/Volumes/Stickmate") { return nil }
+            return USBVolume(url: url, name: v.volumeLocalizedName ?? url.lastPathComponent, format: v.volumeTypeName ?? "?",
+                             capacityBytes: Int64(v.volumeTotalCapacity ?? 0), freeBytes: Int64(v.volumeAvailableCapacity ?? 0),
+                             uuid: v.volumeUUIDString)
+        }
+    }
+
+    /// Reads which playlists rekordbox has on the stick. Never writes to the stick.
+    public static func read(_ volume: USBVolume) async -> USBContents {
+        guard let helper = RekordboxUpdater.helperURL(),
+              let out = try? await ProcessRunner.run(helper, ["usb-read", "--path", volume.url.path], allowFailure: true),
+              let obj = try? JSONSerialization.jsonObject(with: out.stdout) as? [String: Any], obj["error"] == nil
+        else {
+            let rb = volume.url.appendingPathComponent("PIONEER/rekordbox")
+            let fm = FileManager.default
+            return USBContents(hasOneLibrary: fm.fileExists(atPath: rb.appendingPathComponent("exportLibrary.db").path),
+                               hasLegacyLibrary: fm.fileExists(atPath: rb.appendingPathComponent("export.pdb").path),
+                               trackCount: 0, playlists: [])
+        }
+        let pls = (obj["playlists"] as? [[String: Any]] ?? []).map {
+            USBContents.Playlist(name: $0["name"] as? String ?? "", isFolder: $0["folder"] as? Bool ?? false,
+                                 parent: $0["parent"] as? String, songs: $0["songs"] as? [String] ?? [])
+        }
+        return USBContents(hasOneLibrary: obj["hasOneLibrary"] as? Bool ?? false, hasLegacyLibrary: obj["hasLegacyLibrary"] as? Bool ?? false,
+                           trackCount: obj["trackCount"] as? Int ?? 0, playlists: pls)
+    }
+
+    /// The folders rekordbox creates on a stick when it exports. Only these are ever removed.
+    public static let rekordboxFolders = ["PIONEER", "Contents"]
+
+    /// Removes rekordbox's export from the stick (so the next export holds exactly your ticks).
+    /// Only rekordbox's own folders — every other file on the stick is left alone.
+    public static func clearRekordboxData(on volume: USBVolume) throws {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: volume.url.appendingPathComponent("PIONEER/rekordbox").path) else { return }
+        for name in rekordboxFolders {
+            let u = volume.url.appendingPathComponent(name)
+            if fm.fileExists(atPath: u.path) { try fm.removeItem(at: u) }
+        }
+    }
+
+    public static func eject(_ volume: USBVolume) throws {
+        try NSWorkspace.shared.unmountAndEjectDevice(at: volume.url)
+    }
+
+    /// Erases the stick as exFAT (the format the OPUS-QUAD reads best). Everything on it is lost.
+    public static func formatExFAT(_ volume: USBVolume, newName: String) async throws {
+        let name = LibraryPaths.safeFileName(newName, maxLength: 11).uppercased()
+        try await ProcessRunner.run(URL(fileURLWithPath: "/usr/sbin/diskutil"), ["eraseVolume", "ExFAT", name, volume.url.path])
+    }
+
+    /// Bytes the ticked playlists need (each track counted once, like rekordbox copies it).
+    public static func bytesNeeded(trackFiles: [URL]) -> Int64 {
+        Set(trackFiles).reduce(0) { sum, u in
+            sum + Int64((try? u.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        }
+    }
+}
+
+// MARK: - Plain folders (for other decks)
+
+/// One folder per playlist, files named "01 - Artist - Title.mp3", plus a rekordbox XML file.
+/// Everything lives in a "Stickmate" folder on the stick that only Stickmate writes to.
+public enum PlainFolderExporter {
+    public struct Item: Sendable {
+        public var playlist: String
+        public var files: [(source: URL, artist: String, title: String, bpm: Double?, key: String?, seconds: Double)]
+        public init(playlist: String, files: [(source: URL, artist: String, title: String, bpm: Double?, key: String?, seconds: Double)]) {
+            self.playlist = playlist; self.files = files
+        }
+    }
+
+    public static let rootName = "Stickmate"
+
+    public static func fileName(index: Int, artist: String, title: String, ext: String) -> String {
+        LibraryPaths.safeFileName(String(format: "%02d - %@ - %@", index, artist, title)) + "." + ext
+    }
+
+    /// Makes `<stick>/Stickmate/` hold exactly these playlists. Copies only files that are missing or changed.
+    public static func sync(_ items: [Item], to volume: USBVolume, progress: @Sendable (Int, Int) -> Void = { _, _ in }) throws -> Int {
+        let fm = FileManager.default
+        let root = volume.url.appendingPathComponent(rootName, isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        var wantedFolders = Set<String>()
+        let total = items.reduce(0) { $0 + $1.files.count }
+        var done = 0, copied = 0
+        var xmlTracks: [(id: Int, path: String, artist: String, title: String, bpm: Double?, key: String?, seconds: Double)] = []
+        var xmlPlaylists: [(name: String, ids: [Int])] = []
+        for item in items {
+            let folderName = LibraryPaths.safeFileName(item.playlist)
+            wantedFolders.insert(folderName)
+            let folder = root.appendingPathComponent(folderName, isDirectory: true)
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            var wantedFiles = Set<String>()
+            var ids: [Int] = []
+            for (i, f) in item.files.enumerated() {
+                let name = fileName(index: i + 1, artist: f.artist, title: f.title, ext: f.source.pathExtension)
+                wantedFiles.insert(name)
+                let dest = folder.appendingPathComponent(name)
+                let srcSize = (try? f.source.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? -1
+                let dstSize = (try? dest.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? -2
+                if srcSize != dstSize {
+                    try? fm.removeItem(at: dest)
+                    try fm.copyItem(at: f.source, to: dest)
+                    copied += 1
+                }
+                let id = xmlTracks.count + 1
+                xmlTracks.append((id, dest.path, f.artist, f.title, f.bpm, f.key, f.seconds))
+                ids.append(id)
+                done += 1
+                progress(done, total)
+            }
+            // Files from earlier versions of this playlist (renumbered or removed).
+            for old in (try? fm.contentsOfDirectory(atPath: folder.path)) ?? [] where !wantedFiles.contains(old) && !old.hasPrefix(".") {
+                try? fm.removeItem(at: folder.appendingPathComponent(old))
+            }
+            xmlPlaylists.append((item.playlist, ids))
+        }
+        // Playlists you unticked.
+        for old in (try? fm.contentsOfDirectory(atPath: root.path)) ?? [] where !wantedFolders.contains(old) && old != "rekordbox.xml" && !old.hasPrefix(".") {
+            try? fm.removeItem(at: root.appendingPathComponent(old))
+        }
+        try rekordboxXML(tracks: xmlTracks, playlists: xmlPlaylists).write(to: root.appendingPathComponent("rekordbox.xml"), atomically: true, encoding: .utf8)
+        return copied
+    }
+
+    /// A rekordbox XML file (File → Import in rekordbox / other DJ software reads it).
+    public static func rekordboxXML(tracks: [(id: Int, path: String, artist: String, title: String, bpm: Double?, key: String?, seconds: Double)],
+                                    playlists: [(name: String, ids: [Int])]) -> String {
+        func esc(_ s: String) -> String {
+            s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "\"", with: "&quot;")
+                .replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
+        }
+        func loc(_ p: String) -> String {
+            "file://localhost" + (p.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? p)
+        }
+        var x = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<DJ_PLAYLISTS Version=\"1.0.0\">\n"
+        x += "  <PRODUCT Name=\"Stickmate\" Version=\"1\" Company=\"Stickmate\"/>\n"
+        x += "  <COLLECTION Entries=\"\(tracks.count)\">\n"
+        for t in tracks {
+            var attrs = "TrackID=\"\(t.id)\" Name=\"\(esc(t.title))\" Artist=\"\(esc(t.artist))\" TotalTime=\"\(Int(t.seconds.rounded()))\" Location=\"\(esc(loc(t.path)))\""
+            if let b = t.bpm { attrs += String(format: " AverageBpm=\"%.2f\"", b) }
+            if let k = t.key { attrs += " Tonality=\"\(esc(k))\"" }
+            x += "    <TRACK \(attrs)/>\n"
+        }
+        x += "  </COLLECTION>\n  <PLAYLISTS>\n    <NODE Type=\"0\" Name=\"ROOT\" Count=\"\(playlists.count)\">\n"
+        for p in playlists {
+            x += "      <NODE Name=\"\(esc(p.name))\" Type=\"1\" KeyType=\"0\" Entries=\"\(p.ids.count)\">\n"
+            for id in p.ids { x += "        <TRACK Key=\"\(id)\"/>\n" }
+            x += "      </NODE>\n"
+        }
+        x += "    </NODE>\n  </PLAYLISTS>\n</DJ_PLAYLISTS>\n"
+        return x
+    }
+}

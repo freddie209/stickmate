@@ -22,7 +22,13 @@ struct MainView: View {
                 if let banner = model.banner {
                     BannerView(text: banner) { model.banner = nil }
                 }
-                if model.selection == .review {
+                if case .usb(let id) = model.selection {
+                    if let v = USBModel.shared.volumes.first(where: { $0.id == id }) {
+                        USBView(volume: v)
+                    } else {
+                        Text("The stick was unplugged.").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                } else if model.selection == .review {
                     if model.review.isEmpty { EmptyLibraryView() } else { ReviewView() }
                 } else if model.visibleTracks.isEmpty {
                     EmptyLibraryView()
@@ -36,6 +42,10 @@ struct MainView: View {
             .toolbar { toolbar }
         }
         .onChange(of: model.selection) { model.reload() }
+        .onChange(of: USBModel.shared.volumes.map(\.id)) { old, new in
+            // A stick was just plugged in: show its screen.
+            if let added = new.first(where: { !old.contains($0) }) { model.selection = .usb(added) }
+        }
         // Drop a SoundCloud link anywhere in the window to add the playlist.
         .onDrop(of: [.url, .plainText], isTargeted: nil) { providers in
             for p in providers {
@@ -94,6 +104,7 @@ struct MainView: View {
 
 struct Sidebar: View {
     @EnvironmentObject var model: AppModel
+    @ObservedObject var usb = USBModel.shared
     @State private var confirmUntick: PlaylistRecord?
 
     var body: some View {
@@ -109,6 +120,19 @@ struct Sidebar: View {
                 if model.counts.removed > 0 {
                     row("Removed", "trash", model.counts.removed).tag(SidebarItem.removed)
                         .help("Tracks taken out of your playlists on SoundCloud. Their files are deleted after \(model.removedBinDays) days.")
+                }
+            }
+            Section("USB Sticks") {
+                if usb.volumes.isEmpty {
+                    Label("Plug in a USB stick", systemImage: "externaldrive.badge.plus").foregroundStyle(.secondary)
+                }
+                ForEach(usb.volumes) { v in
+                    HStack {
+                        Label(v.name, systemImage: "externaldrive")
+                        Spacer()
+                        if !v.isDeckCompatible { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
+                    }
+                    .tag(SidebarItem.usb(v.id))
                 }
             }
             Section("Playlists") {
