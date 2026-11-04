@@ -83,7 +83,11 @@ final class USBModel: ObservableObject {
         if case .checked = step { step = .idle }
     }
 
-    func mode(_ v: USBVolume) -> Mode { Mode(rawValue: decode(modesJSON, [String: String].self)?[key(v)] ?? "") ?? .rekordbox }
+    func mode(_ v: USBVolume) -> Mode {
+        if let m = Mode(rawValue: decode(modesJSON, [String: String].self)?[key(v)] ?? "") { return m }
+        // Default from the setup wizard's "Which decks?" answer.
+        return UserDefaults.standard.string(forKey: "deckType") == "other" ? .folders : .rekordbox
+    }
 
     func setMode(_ m: Mode, for v: USBVolume) {
         var all = decode(modesJSON, [String: String].self) ?? [:]

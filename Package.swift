@@ -14,6 +14,8 @@ let package = Package(
     dependencies: [
         // SQLite database toolkit for the library.
         .package(url: "https://github.com/groue/GRDB.swift", from: "7.0.0"),
+        // In-app updates.
+        .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.6.0"),
     ],
     targets: [
         // Pure logic + SoundCloud + downloading + tagging. No UI.
@@ -47,8 +49,8 @@ let package = Package(
         // The Mac app (SwiftUI). Packaged into Stickmate.app by scripts/make-app.sh.
         .executableTarget(
             name: "StickmateApp",
-            dependencies: ["StickmateCore"],
-            linkerSettings: [.linkedFramework("WebKit")]
+            dependencies: ["StickmateCore", .product(name: "Sparkle", package: "Sparkle")],
+            linkerSettings: [.linkedFramework("WebKit"), .unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]
         ),
 
         // Command-line tool used for the Phase 0 spike and for debugging.

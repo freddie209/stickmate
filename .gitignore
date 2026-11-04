@@ -6,3 +6,4 @@ DerivedData/
 /dist/
 /target/
 Helpers/*/target/
+/build-deps/

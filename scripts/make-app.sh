@@ -8,6 +8,15 @@ APP=dist/Stickmate.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/bin"
 cp .build/release/StickmateApp "$APP/Contents/MacOS/Stickmate"
+# Sparkle (in-app updates) framework.
+SPARKLE=$(find .build -path "*Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework" -maxdepth 8 -type d | head -1)
+if [ -n "$SPARKLE" ]; then mkdir -p "$APP/Contents/Frameworks" && cp -R "$SPARKLE" "$APP/Contents/Frameworks/"; fi
+# App icon.
+[ -f Resources/AppIcon.icns ] && cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+# Self-contained ffmpeg/ffprobe (scripts/build-ffmpeg.sh) and yt-dlp.
+for t in ffmpeg ffprobe; do [ -x build-deps/out/bin/$t ] && cp build-deps/out/bin/$t "$APP/Contents/Resources/bin/$t"; done
+YT="$HOME/Library/Application Support/Stickmate/bin/yt-dlp"
+[ -x "$YT" ] && cp "$YT" "$APP/Contents/Resources/bin/yt-dlp"
 # Bundle the rekordbox helper if it's been built.
 if [ -x Helpers/rekordbox-helper/target/release/rekordbox-helper ]; then
   cp Helpers/rekordbox-helper/target/release/rekordbox-helper "$APP/Contents/Resources/bin/stickmate-rekordbox"
@@ -27,6 +36,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSApplicationCategoryType</key><string>public.app-category.music</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSHumanReadableCopyright</key><string>GPL-3.0</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
 </dict></plist>
 PLIST
 # Ad-hoc signature (no Apple Developer account needed). See docs/SIGNING.md for proper signing later.

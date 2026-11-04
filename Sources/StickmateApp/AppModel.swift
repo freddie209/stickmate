@@ -52,6 +52,7 @@ final class AppModel: ObservableObject {
     @Published var showManage = false
     @Published var showAddLink = false
     @Published var findElsewhereFor: TrackRecord?
+    @Published var showSetup = false
 
     // Settings
     @AppStorage("musicFolder") var musicFolder = LibraryPaths.defaultMusicDirectory.path
@@ -87,6 +88,10 @@ final class AppModel: ObservableObject {
         }
         engine = makeEngine()
         reload()
+        // First launch → setup wizard. (Existing libraries skip it.)
+        if !UserDefaults.standard.bool(forKey: "setupDone") {
+            if playlists.isEmpty { showSetup = true } else { UserDefaults.standard.set(true, forKey: "setupDone") }
+        }
         Task {
             let n = await engine.adoptExistingFiles()
             if n > 0 { banner = "Found \(n) tracks you'd already downloaded." }

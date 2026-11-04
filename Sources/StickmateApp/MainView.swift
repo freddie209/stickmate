@@ -64,6 +64,7 @@ struct MainView: View {
             SignInView(onToken: { model.tokenCaptured($0, profile: $1) }, onCancel: { model.showSignIn = false })
         }
         .sheet(isPresented: $model.showManage) { ManagePlaylistsView() }
+        .sheet(isPresented: $model.showSetup) { SetupWizard().interactiveDismissDisabled() }
         .sheet(isPresented: $model.showAddLink) { AddLinkView() }
         .sheet(item: $model.findElsewhereFor) { FindElsewhereView(track: $0) }
         .sheet(item: $model.hiddenSheetFor) { HiddenTracksView(playlist: $0) }
