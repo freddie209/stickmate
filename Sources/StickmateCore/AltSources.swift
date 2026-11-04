@@ -55,7 +55,8 @@ extension TrackProcessor {
     /// Saves an approved copy from elsewhere (YouTube/Bandcamp) or a file the user dragged in,
     /// tagged with the *SoundCloud* track's details so it keeps its place and metadata.
     public func attach(candidate: AltCandidate, to info: SoundCloudTrack) async -> LibraryTrack {
-        let work = settings.workDirectory.appendingPathComponent("alt\(info.id)", isDirectory: true)
+        // Each attempt gets its own folder, so two downloads can never use the same temporary file.
+        let work = settings.workDirectory.appendingPathComponent("alt\(info.id)-\(UUID().uuidString.prefix(8))", isDirectory: true)
         do {
             try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
             let out = try await client.ytdlp([
