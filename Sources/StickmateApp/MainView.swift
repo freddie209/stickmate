@@ -1,0 +1,212 @@
+import StickmateCore
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct MainView: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        NavigationSplitView {
+            Sidebar()
+                .navigationSplitViewColumnWidth(min: 200, ideal: 240)
+        } detail: {
+            VStack(spacing: 0) {
+                if let banner = model.banner {
+                    BannerView(text: banner) { model.banner = nil }
+                }
+                if model.visibleTracks.isEmpty {
+                    EmptyLibraryView()
+                } else {
+                    TrackTable()
+                }
+            }
+            .navigationTitle(model.title)
+            .navigationSubtitle(subtitle)
+            .searchable(text: $model.search, placement: .toolbar, prompt: "Search title, artist or key")
+            .toolbar { toolbar }
+        }
+        .onChange(of: model.selection) { model.reload() }
+        // Drop a SoundCloud link anywhere in the window to add the playlist.
+        .onDrop(of: [.url, .plainText], isTargeted: nil) { providers in
+            for p in providers {
+                _ = p.loadObject(ofClass: URL.self) { url, _ in
+                    if let url { Task { @MainActor in _ = model.handleDrop([url.absoluteString]) } }
+                }
+                if p.canLoadObject(ofClass: String.self) {
+                    _ = p.loadObject(ofClass: String.self) { s, _ in
+                        if let s { Task { @MainActor in _ = model.handleDrop([s]) } }
+                    }
+                }
+            }
+            return true
+        }
+        .sheet(isPresented: $model.showSignIn) {
+            SignInView(onToken: { model.tokenCaptured($0, profile: $1) }, onCancel: { model.showSignIn = false })
+        }
+        .sheet(isPresented: $model.showManage) { ManagePlaylistsView() }
+        .sheet(isPresented: $model.showAddLink) { AddLinkView() }
+        .sheet(item: $model.findElsewhereFor) { FindElsewhereView(track: $0) }
+    }
+
+    private var subtitle: String {
+        let n = model.visibleTracks.count
+        var s = "\(n) track\(n == 1 ? "" : "s")"
+        if case .playlist(let id) = model.selection, let p = model.progress[id] {
+            s += " · downloading \(p.done) of \(p.total)"
+        }
+        return s
+    }
+
+    @ToolbarContentBuilder
+    private var toolbar: some ToolbarContent {
+        ToolbarItemGroup {
+            Button { model.showAddLink = true } label: { Label("Add Playlist Link", systemImage: "plus") }
+                .help("Add a playlist by its SoundCloud link (⌘N)")
+            Button {
+                if case .playlist(let id) = model.selection { Task { await model.sync(id) } } else { model.syncAll() }
+            } label: { Label("Sync", systemImage: "arrow.triangle.2.circlepath") }
+                .help("Download anything new (⌘R)")
+                .disabled(!model.syncing.isEmpty)
+            Button { model.showManage = true } label: { Label("Manage Playlists", systemImage: "checklist") }
+                .help("Choose which SoundCloud playlists are kept on this Mac (⇧⌘M)")
+            if model.signedIn {
+                Menu {
+                    Button("Sign Out of SoundCloud", role: .destructive) { model.signOut() }
+                } label: { Label("Signed in", systemImage: "person.crop.circle.badge.checkmark") }
+            } else {
+                Button { model.showSignIn = true } label: { Label("Sign In", systemImage: "person.crop.circle.badge.plus") }
+                    .help("Sign in to SoundCloud for Go+ quality")
+            }
+        }
+    }
+}
+
+struct Sidebar: View {
+    @EnvironmentObject var model: AppModel
+    @State private var confirmUntick: PlaylistRecord?
+
+    var body: some View {
+        List(selection: $model.selection) {
+            Section("Library") {
+                row("All Tracks", "music.note", model.counts.all).tag(SidebarItem.allTracks)
+                row("Needs Attention", "exclamationmark.circle", model.counts.attention).tag(SidebarItem.needsAttention)
+                row("Low Quality", "waveform.badge.minus", model.counts.low).tag(SidebarItem.lowQuality)
+            }
+            Section("Playlists") {
+                ForEach(model.syncedPlaylists) { p in
+                    HStack {
+                        Label(p.title, systemImage: p.kind == .likes ? "heart" : "music.note.list").lineLimit(1)
+                        Spacer()
+                        if let pr = model.progress[p.id] {
+                            ProgressView(value: Double(pr.done), total: Double(max(pr.total, 1)))
+                                .progressViewStyle(.circular).controlSize(.mini)
+                        } else if model.syncing.contains(p.id) {
+                            ProgressView().controlSize(.mini)
+                        } else {
+                            Text("\(p.trackCount)").foregroundStyle(.secondary).monospacedDigit()
+                        }
+                    }
+                    .tag(SidebarItem.playlist(p.id))
+                    .contextMenu {
+                        Button("Sync Now") { Task { await model.sync(p.id) } }
+                        Button("Try Locked Tracks Again") { Task { await model.sync(p.id, retryLocked: true) } }
+                        Button("Open on SoundCloud") { model.open(p.url) }
+                        Divider()
+                        Button("Stop Syncing…") { confirmUntick = p }
+                    }
+                }
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            Button { model.showManage = true } label: {
+                Label("Manage Playlists…", systemImage: "checklist").frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .buttonStyle(.borderless)
+            .padding(10)
+        }
+        .confirmationDialog(confirmUntick.map { "Stop syncing “\($0.title)”?" } ?? "", isPresented: .init(
+            get: { confirmUntick != nil }, set: { if !$0 { confirmUntick = nil } }), presenting: confirmUntick) { p in
+            Button("Stop and Delete Its Files", role: .destructive) { model.untick(p.id, deleteFiles: true) }
+            Button("Stop but Keep Files") { model.untick(p.id, deleteFiles: false) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("Tracks that are also in your other playlists are always kept.")
+        }
+    }
+
+    private func row(_ title: String, _ icon: String, _ count: Int) -> some View {
+        HStack {
+            Label(title, systemImage: icon)
+            Spacer()
+            Text("\(count)").foregroundStyle(.secondary).monospacedDigit()
+        }
+    }
+}
+
+struct BannerView: View {
+    let text: String
+    let close: () -> Void
+    var body: some View {
+        HStack(alignment: .top) {
+            Image(systemName: "info.circle").foregroundStyle(.secondary)
+            Text(text).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+            Button(action: close) { Image(systemName: "xmark") }.buttonStyle(.borderless)
+        }
+        .font(.callout)
+        .padding(10)
+        .background(.quaternary.opacity(0.5))
+    }
+}
+
+struct EmptyLibraryView: View {
+    @EnvironmentObject var model: AppModel
+    var body: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "music.note.list").font(.system(size: 48)).foregroundStyle(.tertiary)
+            if model.playlists.isEmpty {
+                Text("No playlists yet").font(.title2.weight(.semibold))
+                Text("Choose your SoundCloud playlists, or drop a playlist link anywhere in this window.")
+                    .foregroundStyle(.secondary).multilineTextAlignment(.center)
+                HStack {
+                    Button("Choose Playlists…") { model.showManage = true }.controlSize(.large).buttonStyle(.borderedProminent)
+                    Button("Add a Link…") { model.showAddLink = true }.controlSize(.large)
+                }
+            } else {
+                Text(model.search.isEmpty ? "Nothing here" : "No matches for “\(model.search)”").foregroundStyle(.secondary)
+            }
+        }
+        .padding(40)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+struct AddLinkView: View {
+    @EnvironmentObject var model: AppModel
+    @Environment(\.dismiss) var dismiss
+    @State private var link = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Add a SoundCloud playlist").font(.headline)
+            Text("Any public playlist works, including other people's. For a private one, use its secret link (it ends in /s-…).")
+                .font(.callout).foregroundStyle(.secondary)
+            TextField("https://soundcloud.com/…/sets/…", text: $link).textFieldStyle(.roundedBorder)
+                .onSubmit(add)
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Add and Download", action: add).keyboardShortcut(.defaultAction).disabled(link.isEmpty)
+            }
+        }
+        .padding(20)
+        .frame(width: 480)
+        .onAppear {
+            if let s = NSPasteboard.general.string(forType: .string), s.contains("soundcloud.com/") { link = s }
+        }
+    }
+
+    private func add() {
+        model.addPlaylist(url: link)
+        dismiss()
+    }
+}

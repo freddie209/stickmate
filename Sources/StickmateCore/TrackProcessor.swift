@@ -38,6 +38,8 @@ public struct LibraryTrack: Codable, Hashable, Sendable {
     public var externalDownloadURL: URL?
     /// Things worth a look, e.g. "The uploader labelled this a snippet".
     public var note: String? = nil
+    /// SoundCloud artwork (used for the thumbnail when there's no file yet).
+    public var artworkURL: String? = nil
     public var updatedAt: Date
 }
 
@@ -82,6 +84,7 @@ public struct TrackProcessor: Sendable {
                                  version: parsed.version, uploader: info.uploader, durationSeconds: info.durationSeconds,
                                  status: .failed("not started"), externalDownloadURL: info.externalDownloadURL,
                                  updatedAt: Date())
+        track.artworkURL = info.artworkURL
         let fm = FileManager.default
         let work = settings.workDirectory.appendingPathComponent("sc\(info.id)", isDirectory: true)
 

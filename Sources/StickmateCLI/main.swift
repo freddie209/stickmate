@@ -74,6 +74,9 @@ case "use":    // stickmate use <soundcloud track url> <approved candidate url> 
                             title: "", channel: "", durationSeconds: nil)
     printTrack(await TrackProcessor(client: client).attach(candidate: cand, to: info))
 
+case "playlists":  // stickmate playlists <profile url>
+    for p in try await client.playlists(ofProfile: args[1]) { print("[\(p.kind.rawValue)] \(p.title) — \(p.url)") }
+
 case "track":
     guard let url = args.dropFirst().first else { print("usage: stickmate track <url>"); exit(2) }
     let p = TrackProcessor(client: client)

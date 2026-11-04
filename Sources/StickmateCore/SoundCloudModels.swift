@@ -185,11 +185,27 @@ extension SoundCloudPlaylist {
         artworkURL = (obj["thumbnails"] as? [[String: Any]])?.last?["url"] as? String
         var ids: [String] = [], urls: [String: String] = [:]
         for e in obj["entries"] as? [[String: Any]] ?? [] {
+            // A Likes page mixes tracks and liked playlists; only tracks belong in the track list.
+            if let u = e["url"] as? String, u.contains("/sets/") { continue }
             guard let eid = (e["id"] as? String) ?? (e["id"] as? Int).map(String.init) else { continue }
             ids.append(eid)
             urls[eid] = (e["url"] as? String) ?? "https://api.soundcloud.com/tracks/\(eid)"
         }
         trackIDs = ids
         trackURLs = urls
+    }
+}
+
+
+/// A playlist offered in Manage Playlists (before it's added to the library).
+public struct PlaylistSummary: Codable, Hashable, Sendable, Identifiable {
+    public var id: String { url }
+    public var title: String
+    public var url: String
+    public var uploader: String?
+    public var kind: PlaylistRecord.Kind
+
+    public init(title: String, url: String, uploader: String?, kind: PlaylistRecord.Kind) {
+        self.title = title; self.url = url; self.uploader = uploader; self.kind = kind
     }
 }

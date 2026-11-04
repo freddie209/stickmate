@@ -11,9 +11,13 @@ let package = Package(
         .library(name: "StickmateCore", targets: ["StickmateCore"]),
         .executable(name: "stickmate", targets: ["StickmateCLI"]),
     ],
+    dependencies: [
+        // SQLite database toolkit for the library.
+        .package(url: "https://github.com/groue/GRDB.swift", from: "7.0.0"),
+    ],
     targets: [
         // Pure logic + SoundCloud + downloading + tagging. No UI.
-        .target(name: "StickmateCore", dependencies: ["StickmateAnalysis"], swiftSettings: [.unsafeFlags(["-enable-testing"])]),
+        .target(name: "StickmateCore", dependencies: ["StickmateAnalysis", .product(name: "GRDB", package: "GRDB.swift")], swiftSettings: [.unsafeFlags(["-enable-testing"])]),
 
         // BPM (qm-dsp) + key (libkeyfinder) behind a tiny C interface.
         .target(

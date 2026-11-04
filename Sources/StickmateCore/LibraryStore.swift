@@ -1,0 +1,251 @@
+import Foundation
+import GRDB
+
+// MARK: - Records
+
+/// A playlist Stickmate knows about. `isSynced` = ticked in Manage Playlists (kept downloaded).
+public struct PlaylistRecord: Codable, Hashable, Sendable, Identifiable, FetchableRecord, PersistableRecord {
+    public static let databaseTableName = "playlist"
+    public enum Kind: String, Codable, Sendable { case mine, liked, likes, link }
+
+    public var id: String                 // SoundCloud playlist ID ("likes:<user>" for Likes)
+    public var title: String
+    public var url: String
+    public var uploader: String?
+    public var artworkURL: String?
+    public var kind: Kind
+    public var trackCount: Int
+    public var isSynced: Bool
+    public var sortIndex: Int
+    public var lastSyncedAt: Date?
+    public var addedAt: Date
+
+    public init(id: String, title: String, url: String, uploader: String?, artworkURL: String?, kind: Kind,
+                trackCount: Int, isSynced: Bool, sortIndex: Int = 0, lastSyncedAt: Date? = nil, addedAt: Date = Date()) {
+        self.id = id; self.title = title; self.url = url; self.uploader = uploader; self.artworkURL = artworkURL
+        self.kind = kind; self.trackCount = trackCount; self.isSynced = isSynced; self.sortIndex = sortIndex
+        self.lastSyncedAt = lastSyncedAt; self.addedAt = addedAt
+    }
+}
+
+/// A track's place in a playlist.
+public struct PlaylistEntry: Codable, Hashable, Sendable, FetchableRecord, PersistableRecord {
+    public static let databaseTableName = "playlistEntry"
+    public var playlistID: String
+    public var trackID: String
+    public var position: Int
+}
+
+/// A track, stored once however many playlists it's in.
+public struct TrackRecord: Codable, Hashable, Sendable, Identifiable, FetchableRecord, PersistableRecord {
+    public static let databaseTableName = "track"
+    public var id: String                 // SoundCloud track ID
+    public var url: String
+    public var artist: String
+    public var title: String
+    public var version: String?
+    public var uploader: String
+    public var durationSeconds: Double
+    public var bpm: Double?
+    public var keyCamelot: String?
+    public var quality: AudioQuality?
+    public var file: String?              // relative to the music folder
+    public var status: TrackStatus
+    public var note: String?
+    public var externalDownloadURL: String?
+    public var artworkURL: String?
+    public var updatedAt: Date
+
+    public var key: MusicalKey? { keyCamelot.flatMap(MusicalKey.init(parsing:)) }
+    public var hasFile: Bool { file != nil }
+    /// Something the user may want to do something about.
+    public var needsAttention: Bool {
+        if hasFile { return note != nil }
+        return true
+    }
+
+    public init(_ t: LibraryTrack, artworkURL: String? = nil) {
+        id = t.soundcloudID; url = t.url; artist = t.artist; title = t.title; version = t.version
+        uploader = t.uploader; durationSeconds = t.durationSeconds; bpm = t.bpm; keyCamelot = t.key?.camelot
+        quality = t.quality; file = t.file; status = t.status; note = t.note
+        externalDownloadURL = t.externalDownloadURL?.absoluteString; self.artworkURL = artworkURL; updatedAt = t.updatedAt
+    }
+}
+
+/// A line in the failure log.
+public struct LogEntry: Codable, Hashable, Sendable, Identifiable, FetchableRecord, MutablePersistableRecord {
+    public static let databaseTableName = "logEntry"
+    public var id: Int64?
+    public var date: Date
+    public var trackID: String?
+    public var title: String
+    public var message: String
+    public mutating func didInsert(_ inserted: InsertionSuccess) { id = inserted.rowID }
+}
+
+// MARK: - Store
+
+/// The library database (one SQLite file in Application Support). All reads and writes go through here.
+public final class LibraryStore: Sendable {
+    public let db: DatabaseQueue
+
+    public static func open(at url: URL = LibraryPaths.supportDirectory.appendingPathComponent("Library.sqlite")) throws -> LibraryStore {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        return try LibraryStore(DatabaseQueue(path: url.path))
+    }
+
+    /// In-memory store for tests.
+    public static func inMemory() throws -> LibraryStore { try LibraryStore(DatabaseQueue()) }
+
+    init(_ db: DatabaseQueue) throws {
+        self.db = db
+        var migrator = DatabaseMigrator()
+        migrator.registerMigration("v1") { db in
+            try db.create(table: "playlist") { t in
+                t.primaryKey("id", .text)
+                t.column("title", .text).notNull()
+                t.column("url", .text).notNull()
+                t.column("uploader", .text)
+                t.column("artworkURL", .text)
+                t.column("kind", .text).notNull()
+                t.column("trackCount", .integer).notNull()
+                t.column("isSynced", .boolean).notNull()
+                t.column("sortIndex", .integer).notNull()
+                t.column("lastSyncedAt", .datetime)
+                t.column("addedAt", .datetime).notNull()
+            }
+            try db.create(table: "track") { t in
+                t.primaryKey("id", .text)
+                t.column("url", .text).notNull()
+                t.column("artist", .text).notNull()
+                t.column("title", .text).notNull()
+                t.column("version", .text)
+                t.column("uploader", .text).notNull()
+                t.column("durationSeconds", .double).notNull()
+                t.column("bpm", .double)
+                t.column("keyCamelot", .text)
+                t.column("quality", .jsonText)
+                t.column("file", .text)
+                t.column("status", .jsonText).notNull()
+                t.column("note", .text)
+                t.column("externalDownloadURL", .text)
+                t.column("artworkURL", .text)
+                t.column("updatedAt", .datetime).notNull()
+            }
+            try db.create(table: "playlistEntry") { t in
+                t.column("playlistID", .text).notNull().references("playlist", onDelete: .cascade)
+                t.column("trackID", .text).notNull()
+                t.column("position", .integer).notNull()
+                t.primaryKey(["playlistID", "trackID"])
+            }
+            try db.create(index: "playlistEntry_track", on: "playlistEntry", columns: ["trackID"])
+            try db.create(table: "logEntry") { t in
+                t.autoIncrementedPrimaryKey("id")
+                t.column("date", .datetime).notNull()
+                t.column("trackID", .text)
+                t.column("title", .text).notNull()
+                t.column("message", .text).notNull()
+            }
+        }
+        try migrator.migrate(db)
+    }
+
+    // MARK: Playlists
+
+    public func playlists() throws -> [PlaylistRecord] {
+        try db.read { try PlaylistRecord.order(Column("sortIndex"), Column("title")).fetchAll($0) }
+    }
+
+    public func upsert(_ p: PlaylistRecord) throws {
+        try db.write { try p.save($0) }
+    }
+
+    public func setSynced(_ id: String, _ synced: Bool) throws {
+        try db.write { db in
+            try db.execute(sql: "UPDATE playlist SET isSynced = ? WHERE id = ?", arguments: [synced, id])
+        }
+    }
+
+    public func deletePlaylist(_ id: String) throws {
+        _ = try db.write { try PlaylistRecord.deleteOne($0, key: id) }
+    }
+
+    /// Replaces a playlist's track order. Returns what changed.
+    @discardableResult
+    public func setOrder(playlistID: String, trackIDs: [String]) throws -> ListDiff<String> {
+        try db.write { db in
+            let old = try String.fetchAll(db, sql: "SELECT trackID FROM playlistEntry WHERE playlistID = ? ORDER BY position",
+                                          arguments: [playlistID])
+            let diff = ListDiff(old: old, new: trackIDs)
+            if !diff.isEmpty {
+                try db.execute(sql: "DELETE FROM playlistEntry WHERE playlistID = ?", arguments: [playlistID])
+                for (i, id) in diff.newOrder.enumerated() {
+                    try PlaylistEntry(playlistID: playlistID, trackID: id, position: i).insert(db)
+                }
+            }
+            try db.execute(sql: "UPDATE playlist SET trackCount = ? WHERE id = ?", arguments: [diff.newOrder.count, playlistID])
+            return diff
+        }
+    }
+
+    public func trackIDs(in playlistID: String) throws -> [String] {
+        try db.read {
+            try String.fetchAll($0, sql: "SELECT trackID FROM playlistEntry WHERE playlistID = ? ORDER BY position",
+                                arguments: [playlistID])
+        }
+    }
+
+    // MARK: Tracks
+
+    public func upsert(_ t: TrackRecord) throws { try db.write { try t.save($0) } }
+
+    public func track(_ id: String) throws -> TrackRecord? { try db.read { try TrackRecord.fetchOne($0, key: id) } }
+
+    /// Tracks of one playlist, in playlist order (tracks not fetched yet are skipped).
+    public func tracks(in playlistID: String) throws -> [TrackRecord] {
+        try db.read {
+            try TrackRecord.fetchAll($0, sql: """
+                SELECT track.* FROM track JOIN playlistEntry e ON e.trackID = track.id
+                WHERE e.playlistID = ? ORDER BY e.position
+                """, arguments: [playlistID])
+        }
+    }
+
+    /// Every track in at least one synced playlist.
+    public func allSyncedTracks() throws -> [TrackRecord] {
+        try db.read {
+            try TrackRecord.fetchAll($0, sql: """
+                SELECT DISTINCT track.* FROM track JOIN playlistEntry e ON e.trackID = track.id
+                JOIN playlist p ON p.id = e.playlistID WHERE p.isSynced ORDER BY track.artist, track.title
+                """)
+        }
+    }
+
+    /// Track IDs that belong to *some other* synced playlist (so their files must be kept).
+    public func trackIDsKept(excluding playlistID: String) throws -> Set<String> {
+        try db.read {
+            Set(try String.fetchAll($0, sql: """
+                SELECT DISTINCT e.trackID FROM playlistEntry e JOIN playlist p ON p.id = e.playlistID
+                WHERE p.isSynced AND p.id != ?
+                """, arguments: [playlistID]))
+        }
+    }
+
+    // MARK: Log
+
+    public func log(_ title: String, _ message: String, trackID: String? = nil) {
+        var e = LogEntry(id: nil, date: Date(), trackID: trackID, title: title, message: message)
+        try? db.write { try e.insert($0) }
+    }
+
+    public func logEntries(limit: Int = 500) throws -> [LogEntry] {
+        try db.read { try LogEntry.order(Column("date").desc).limit(limit).fetchAll($0) }
+    }
+}
+
+/// Which files to delete when a playlist is unticked: only tracks in no other synced playlist.
+public enum RemovalPlanner {
+    public static func filesToDelete(playlistTracks: [String], keptByOthers: Set<String>) -> [String] {
+        playlistTracks.filter { !keptByOthers.contains($0) }
+    }
+}

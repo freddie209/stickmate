@@ -51,6 +51,44 @@ public struct SoundCloudClient: Sendable {
         return URL(fileURLWithPath: parts[1])
     }
 
+    /// Your playlists, the playlists you've liked, and your Likes — from your profile link.
+    public func playlists(ofProfile profileURL: String) async throws -> [PlaylistSummary] {
+        let base = profileURL.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+        var result: [PlaylistSummary] = []
+        if let mine = try? await ytdlp(["-J", "--flat-playlist", base + "/sets"]),
+           let obj = try? JSONSerialization.jsonObject(with: mine.stdout) as? [String: Any] {
+            for e in obj["entries"] as? [[String: Any]] ?? [] {
+                guard let u = e["url"] as? String else { continue }
+                result.append(PlaylistSummary(title: e["title"] as? String ?? Self.titleFromURL(u), url: u,
+                                              uploader: obj["uploader"] as? String, kind: .mine))
+            }
+        }
+        if let likes = try? await ytdlp(["-J", "--flat-playlist", base + "/likes"]),
+           let obj = try? JSONSerialization.jsonObject(with: likes.stdout) as? [String: Any] {
+            for e in obj["entries"] as? [[String: Any]] ?? [] {
+                guard let u = e["url"] as? String, u.contains("/sets/") else { continue }
+                result.append(PlaylistSummary(title: e["title"] as? String ?? Self.titleFromURL(u), url: u,
+                                              uploader: nil, kind: .liked))
+            }
+        }
+        result.append(PlaylistSummary(title: "My Likes", url: base + "/likes", uploader: nil, kind: .likes))
+        return result
+    }
+
+    static func titleFromURL(_ u: String) -> String {
+        (u.split(separator: "/").last.map(String.init) ?? u).replacingOccurrences(of: "-", with: " ").capitalized
+    }
+
+    /// Updates Stickmate's own copy of yt-dlp to the latest release. Returns the new version.
+    public func updateYtdlp() async throws -> String {
+        let exe = try tools.url(for: .ytdlp)
+        guard exe.path.hasPrefix(LibraryPaths.supportDirectory.path) else {
+            throw StickmateError.badResponse("This copy of yt-dlp is managed elsewhere (\(exe.path)).")
+        }
+        _ = try await ProcessRunner.run(exe, ["-U"], allowFailure: true)
+        return try await ytdlpVersion()
+    }
+
     public func ytdlpVersion() async throws -> String {
         let out = try await ProcessRunner.run(try tools.url(for: .ytdlp), ["--version"])
         return String(decoding: out.stdout, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)

@@ -4,7 +4,7 @@ import WebKit
 /// Shows SoundCloud's own sign-in page. Your password goes straight to SoundCloud; Stickmate never
 /// sees it. Once you're signed in, SoundCloud sets a session cookie, which Stickmate keeps in the Keychain.
 struct SignInView: View {
-    var onToken: (String) -> Void
+    var onToken: (String, String?) -> Void
     var onCancel: () -> Void
     @State private var loading = true
     @State private var checkRequest = 0
@@ -42,7 +42,7 @@ struct SoundCloudWebView: NSViewRepresentable {
     @Binding var loading: Bool
     var checkRequest: Int
     @Binding var notFound: Bool
-    var onToken: (String) -> Void
+    var onToken: (String, String?) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -71,7 +71,24 @@ struct SoundCloudWebView: NSViewRepresentable {
         let parent: SoundCloudWebView
         weak var web: WKWebView?
         private var delivered = false
+        private var pendingToken: String?
         var lastCheckRequest = 0
+
+        /// Got the session. Visit soundcloud.com/you, which redirects to your profile, to learn its link.
+        private func found(_ token: String) {
+            guard !delivered, pendingToken == nil else { return }
+            pendingToken = token
+            DispatchQueue.main.async {
+                self.web?.load(URLRequest(url: URL(string: "https://soundcloud.com/you")!))
+                DispatchQueue.main.asyncAfter(deadline: .now() + 8) { self.finish(profile: nil) }
+            }
+        }
+
+        private func finish(profile: String?) {
+            guard !delivered, let token = pendingToken else { return }
+            delivered = true
+            parent.onToken(token, profile)
+        }
 
         /// "I'm signed in": look again, and record what we see (names only) if there's still nothing.
         func manualCheck(_ web: WKWebView) {
@@ -79,8 +96,7 @@ struct SoundCloudWebView: NSViewRepresentable {
             store.getAllCookies { [weak self] cookies in
                 guard let self else { return }
                 if let c = cookies.first(where: { $0.name == "oauth_token" && $0.domain.hasSuffix("soundcloud.com") }), !c.value.isEmpty {
-                    self.delivered = true
-                    DispatchQueue.main.async { self.parent.onToken(c.value) }
+                    self.found(c.value)
                     return
                 }
                 Self.logCookieNames(cookies)
@@ -110,6 +126,11 @@ struct SoundCloudWebView: NSViewRepresentable {
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             parent.loading = false
+            if pendingToken != nil, let url = webView.url, url.host?.hasSuffix("soundcloud.com") == true,
+               let first = url.pathComponents.dropFirst().first, !["you", "signin", "discover", "feed"].contains(first) {
+                finish(profile: "https://soundcloud.com/\(first)")
+                return
+            }
             check(webView.configuration.websiteDataStore.httpCookieStore)
         }
 
@@ -120,8 +141,7 @@ struct SoundCloudWebView: NSViewRepresentable {
                 guard let self, !self.delivered else { return }
                 if let c = cookies.first(where: { $0.name == "oauth_token" && $0.domain.hasSuffix("soundcloud.com") }),
                    !c.value.isEmpty {
-                    self.delivered = true
-                    DispatchQueue.main.async { self.parent.onToken(c.value) }
+                    self.found(c.value)
                     return
                 }
                 Self.logCookieNames(cookies)
