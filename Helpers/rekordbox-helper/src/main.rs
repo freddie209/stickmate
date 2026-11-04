@@ -194,19 +194,43 @@ fn run(args: &[String]) -> Result<String> {
             if one.exists() {
                 let tmp = std::env::temp_dir().join(format!("stickmate-usb-{}.db", std::process::id()));
                 std::fs::copy(&one, &tmp).context("Couldn't read the stick's rekordbox library")?;
+                // rekordbox keeps recent changes in the -wal file until it closes the library: copy that too.
+                for ext in ["-wal", "-shm"] {
+                    let side = PathBuf::from(format!("{}{}", one.display(), ext));
+                    if side.exists() { let _ = std::fs::copy(&side, format!("{}{}", tmp.display(), ext)); }
+                }
                 let result = (|| -> Result<()> {
-                    let lib = rbox::onelib::OneLibrary::from_path(&tmp)?;
-                    track_count = lib.get_contents()?.len();
-                    let all = lib.get_playlists()?;
-                    let names: HashMap<i64, String> = all.iter().map(|p| (p.id, p.name.clone())).collect();
+                    // Plain SQL (rbox's typed models choke on blank dates that rekordbox writes).
+                    use diesel::prelude::*;
+                    use diesel::sql_types::{BigInt, Integer, Nullable, Text};
+                    #[derive(QueryableByName)]
+                    struct Pl {
+                        #[diesel(sql_type = BigInt)] playlist_id: i64,
+                        #[diesel(sql_type = Text)] name: String,
+                        #[diesel(sql_type = Integer)] attribute: i32,
+                        #[diesel(sql_type = BigInt)] playlist_id_parent: i64,
+                    }
+                    #[derive(QueryableByName)]
+                    struct Song { #[diesel(sql_type = Nullable<Text>)] title: Option<String> }
+                    #[derive(QueryableByName)]
+                    struct Count { #[diesel(sql_type = BigInt)] n: i64 }
+                    let mut conn = rbox::onelib::establish_connection(&tmp, &Default::default())?;
+                    track_count = diesel::sql_query("SELECT COUNT(*) AS n FROM content").get_result::<Count>(&mut conn)?.n as usize;
+                    let all: Vec<Pl> = diesel::sql_query(
+                        "SELECT playlist_id, name, attribute, playlist_id_parent FROM playlist ORDER BY playlist_id_parent, sequenceNo")
+                        .load(&mut conn)?;
+                    let names: HashMap<i64, String> = all.iter().map(|p| (p.playlist_id, p.name.clone())).collect();
                     for p in &all {
-                        let folder = format!("{:?}", p.attribute).to_lowercase().contains("folder");
+                        let folder = p.attribute == 1;
                         let songs: Vec<String> = if folder { vec![] } else {
-                            lib.get_playlist_contents(p.id)?.into_iter().map(|c| c.title.unwrap_or(c.path)).collect()
+                            diesel::sql_query("SELECT c.title FROM playlist_content pc JOIN content c ON c.content_id = pc.content_id WHERE pc.playlist_id = ? ORDER BY pc.sequenceNo")
+                                .bind::<BigInt, _>(p.playlist_id)
+                                .load::<Song>(&mut conn)?
+                                .into_iter().map(|s| s.title.unwrap_or_default()).collect()
                         };
                         playlists.push(serde_json::json!({
-                            "id": p.id, "name": p.name, "folder": folder, "parent": names.get(&p.parent_id),
-                            "songs": songs,
+                            "id": p.playlist_id, "name": p.name, "folder": folder,
+                            "parent": names.get(&p.playlist_id_parent), "songs": songs,
                         }));
                     }
                     Ok(())
