@@ -5,7 +5,8 @@ A Mac app for DJs that:
 - keeps them up to date in **rekordbox** (in a "Stickmate" folder, in SoundCloud order),
 - and gets your chosen playlists onto a USB stick for Pioneer/AlphaTheta decks (OPUS-QUAD, XDJ-AZ, CDJ-3000X…) through rekordbox's own OneLibrary export.
 
-> Status: **Phase 0 (spike)**. The engine works from Terminal. The Mac app UI comes in Phase 1.
+> Status: **Phases 0–4 done.** The Mac app downloads, syncs, updates rekordbox and prepares USB sticks.
+> For users: see [docs/HOW-TO-USE.md](docs/HOW-TO-USE.md). To publish a release: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## What's here
 
@@ -13,6 +14,7 @@ A Mac app for DJs that:
 |---|---|
 | `Sources/StickmateCore` | Title parsing, Camelot keys, quality badges, diffs, SoundCloud (via yt-dlp), downloading, checking, tagging |
 | `Sources/CAnalysis` | BPM (qm-dsp, as used by Mixxx) and key (libkeyfinder) detection, compiled in |
+| `Sources/StickmateApp` | The Mac app (SwiftUI): library, sync, Review Matches, USB screen, setup wizard, menu-bar icon |
 | `Sources/StickmateCLI` | `stickmate` command-line tool used for testing |
 | `Helpers/rekordbox-helper` | Small Rust program (built on [rbox](https://github.com/dylanljones/rbox)) that safely updates rekordbox's library |
 | `Tests/StickmateCoreTests` | Unit tests |
@@ -22,9 +24,12 @@ A Mac app for DJs that:
 Needs only Apple's Command Line Tools (no Xcode) and Rust.
 
 ```bash
-swift build                     # the app engine + CLI
-swift run StickmateTests        # unit tests
+swift build                          # the app engine + CLI
+swift run StickmateTests             # unit tests
 (cd Helpers/rekordbox-helper && cargo build --release)
+scripts/build-ffmpeg.sh              # once: self-contained ffmpeg/ffprobe to bundle
+scripts/make-app.sh                  # → dist/Stickmate.app
+scripts/make-release.sh 0.2.0 "…"    # → dist/Stickmate-0.2.0.dmg + docs/appcast.xml
 ```
 
 ## Trying the engine

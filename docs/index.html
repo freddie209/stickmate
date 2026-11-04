@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stickmate for Mac</title>
+<meta name="description" content="Keep your SoundCloud playlists on your Mac, in rekordbox, and on a USB stick for the decks.">
+<link rel="icon" href="icon.png">
+<style>
+  :root {
+    --bg: #faf8fc; --card: #ffffff; --text: #1d1a22; --muted: #6b6475; --line: #e8e3ee;
+    --accent: #9a3fd6; --accent2: #f05a32; --ok: #1f9d55;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) { --bg: #141217; --card: #1e1b23; --text: #f3f0f7; --muted: #a49cae; --line: #2e2a35; }
+  }
+  :root[data-theme="dark"] { --bg: #141217; --card: #1e1b23; --text: #f3f0f7; --muted: #a49cae; --line: #2e2a35; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 17px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Arial, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 56px 16px 72px; }
+  header { text-align: center; }
+  header img { width: 112px; height: 112px; }
+  h1 { font-size: 44px; line-height: 1.1; margin: 12px 0 8px; letter-spacing: -0.02em; }
+  .lede { color: var(--muted); font-size: 19px; margin: 0 auto 28px; max-width: 560px; }
+  .download { display: inline-flex; align-items: center; gap: 10px; padding: 16px 30px; border-radius: 14px; color: #fff; text-decoration: none;
+    font-weight: 650; font-size: 20px; background: linear-gradient(135deg, var(--accent2), var(--accent)); box-shadow: 0 10px 28px rgba(154,63,214,.3); }
+  .download:hover { filter: brightness(1.06); }
+  .small { color: var(--muted); font-size: 14px; margin-top: 10px; }
+  h2 { font-size: 24px; margin: 56px 0 16px; }
+  .steps { display: grid; gap: 16px; }
+  .step { display: grid; grid-template-columns: 44px 1fr; gap: 14px; background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 18px; }
+  .num { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; color: #fff; background: var(--accent); }
+  .step h3 { margin: 6px 0 6px; font-size: 19px; }
+  .step p { margin: 0 0 10px; }
+  .shot { border: 1px solid var(--line); border-radius: 12px; background: var(--bg); padding: 14px; font-size: 14px; color: var(--muted); }
+  .win { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px; display: flex; align-items: center; justify-content: center; gap: 36px; }
+  .appicon { width: 64px; height: 64px; }
+  .folder { width: 64px; height: 52px; border-radius: 8px; background: #4aa3ff; position: relative; }
+  .folder::before { content: ""; position: absolute; top: -8px; left: 6px; width: 26px; height: 12px; border-radius: 4px 4px 0 0; background: #4aa3ff; }
+  .arrow { font-size: 30px; color: var(--accent); }
+  .label { text-align: center; font-size: 13px; color: var(--text); margin-top: 6px; }
+  .btnlike { display: inline-block; padding: 3px 10px; border-radius: 6px; background: var(--accent); color: #fff; font-weight: 600; font-size: 13px; }
+  ul.feats { padding-left: 20px; } ul.feats li { margin: 6px 0; }
+  footer { margin-top: 56px; color: var(--muted); font-size: 14px; text-align: center; }
+  a { color: var(--accent); }
+  @media (max-width: 560px) { h1 { font-size: 34px; } .win { gap: 16px; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <img src="icon.png" alt="">
+    <h1>Stickmate</h1>
+    <p class="lede">Your SoundCloud playlists — downloaded on your Mac, kept up to date, in rekordbox, and on a USB stick for the decks.</p>
+    <a class="download" href="https://github.com/YOUR-GITHUB-NAME/stickmate/releases/latest/download/Stickmate.dmg">
+      ⬇︎ Download for Mac
+    </a>
+    <p class="small">Free · macOS 15 or newer · Apple Silicon (M1 or later) · about 50 MB</p>
+  </header>
+
+  <h2>Install in three steps</h2>
+  <div class="steps">
+    <div class="step">
+      <div class="num">1</div>
+      <div>
+        <h3>Open the file you downloaded</h3>
+        <p>Double-click <b>Stickmate.dmg</b> in your Downloads folder. A window opens.</p>
+      </div>
+    </div>
+    <div class="step">
+      <div class="num">2</div>
+      <div>
+        <h3>Drag Stickmate into Applications</h3>
+        <div class="shot">
+          <div class="win">
+            <div><img class="appicon" src="icon.png" alt=""><div class="label">Stickmate</div></div>
+            <div class="arrow">→</div>
+            <div><div class="folder"></div><div class="label">Applications</div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="step">
+      <div class="num">3</div>
+      <div>
+        <h3>The first time only: allow it to open</h3>
+        <p>Stickmate is made by a friend, not a big company, so macOS asks you to confirm once:</p>
+        <ol>
+          <li>Open <b>Applications</b> and double-click <b>Stickmate</b>. macOS says it “could not verify” it — click <b>Done</b>.</li>
+          <li>Open <b>System Settings → Privacy &amp; Security</b> and scroll down. Next to “Stickmate was blocked…”, click <span class="btnlike">Open Anyway</span>, then enter your Mac password.</li>
+          <li>Click <span class="btnlike">Open Anyway</span> once more. Done — it opens normally from now on.</li>
+        </ol>
+      </div>
+    </div>
+  </div>
+
+  <h2>What it does</h2>
+  <ul class="feats">
+    <li>Sign in to SoundCloud and tick the playlists you want — it downloads every track, in order, at the best quality your account gets.</li>
+    <li>Tags every file properly: title, artist, artwork, BPM and key (Camelot, colour-coded).</li>
+    <li>Keeps them up to date when you open your Mac — new tracks, new order, removals.</li>
+    <li>Puts them in rekordbox in a “Stickmate” folder, already analysed.</li>
+    <li>Plug in a USB stick, tick the playlists for tonight, and it’s ready for the OPUS-QUAD, XDJ-AZ, CDJ-3000X and older Pioneer decks.</li>
+    <li>Updates itself — you never need this page again.</li>
+  </ul>
+
+  <footer>
+    Stickmate is free and open source (GPL-3.0). <a href="https://github.com/YOUR-GITHUB-NAME/stickmate">Source code</a> ·
+    <a href="https://github.com/YOUR-GITHUB-NAME/stickmate/blob/main/docs/HOW-TO-USE.md">How to use it</a>
+  </footer>
+</main>
+</body>
+</html>
