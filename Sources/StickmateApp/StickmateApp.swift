@@ -26,6 +26,7 @@ struct StickmateApp: App {
             CommandGroup(replacing: .newItem) {
                 Button("Add Playlist Link…") { model.showAddLink = true }.keyboardShortcut("n")
                 Button("Add Files from This Mac…") { model.chooseLocalFiles() }.keyboardShortcut("o")
+                Button("Your Own Music Folder…") { model.chooseMyMusicFolder() }
                 Button("Manage Playlists…") { model.showManage = true }.keyboardShortcut("m", modifiers: [.command, .shift])
             }
             CommandMenu("Library") {
@@ -259,7 +260,17 @@ struct SettingsView: View {
     var body: some View {
         TabView {
             Form {
-                LabeledContent("Music folder") {
+                LabeledContent("Your own music") {
+                    HStack {
+                        Text(model.myMusicFolder.isEmpty ? "No folder chosen" : model.myMusicFolder)
+                            .lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
+                        Button(model.myMusicFolder.isEmpty ? "Choose…" : "Change…") { model.chooseMyMusicFolder() }
+                        if !model.myMusicFolder.isEmpty { Button("Stop Using") { model.stopUsingMyMusicFolder() } }
+                    }
+                }
+                Text("A folder for music that isn't on SoundCloud. Each folder inside it shows as a playlist. Stickmate only reads it.")
+                    .font(.caption).foregroundStyle(.secondary)
+                LabeledContent("Downloads folder") {
                     HStack {
                         Text(model.musicFolder).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
                         Button("Change…") {

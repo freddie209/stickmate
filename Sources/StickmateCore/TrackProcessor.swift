@@ -48,10 +48,14 @@ public struct ProcessorSettings: Sendable {
     public var keepLosslessAsAIFF: Bool
     /// How long removed tracks stay before their files are deleted.
     public var removedBinDays: Int
-    public init(musicDirectory: URL = LibraryPaths.defaultMusicDirectory, keepLosslessAsAIFF: Bool = false, removedBinDays: Int = 30) {
+    /// Your own folder of music that isn't on SoundCloud (nil = none chosen). Stickmate reads it, never changes it.
+    public var myMusicFolder: URL?
+    public init(musicDirectory: URL = LibraryPaths.defaultMusicDirectory, keepLosslessAsAIFF: Bool = false, removedBinDays: Int = 30,
+                myMusicFolder: URL? = nil) {
         self.musicDirectory = musicDirectory
         self.keepLosslessAsAIFF = keepLosslessAsAIFF
         self.removedBinDays = removedBinDays
+        self.myMusicFolder = myMusicFolder
     }
     var tracksDirectory: URL { musicDirectory.appendingPathComponent("Tracks", isDirectory: true) }
     var workDirectory: URL { musicDirectory.appendingPathComponent(".incoming", isDirectory: true) }

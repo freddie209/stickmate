@@ -6,7 +6,7 @@ import GRDB
 /// A playlist Stickmate knows about. `isSynced` = ticked in Manage Playlists (kept downloaded).
 public struct PlaylistRecord: Codable, Hashable, Sendable, Identifiable, FetchableRecord, PersistableRecord {
     public static let databaseTableName = "playlist"
-    public enum Kind: String, Codable, Sendable { case mine, liked, likes, link, local }
+    public enum Kind: String, Codable, Sendable { case mine, liked, likes, link, local, folder }
 
     public var id: String                 // SoundCloud playlist ID ("likes:<user>" for Likes)
     public var title: String

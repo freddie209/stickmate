@@ -218,7 +218,7 @@ final class USBModel: ObservableObject {
     func files(for playlistIDs: [String]) -> [URL] {
         let app = AppModel.shared
         return playlistIDs.flatMap { id in
-            ((try? app.store.tracks(in: id)) ?? []).compactMap { $0.file.map { app.settings.musicDirectory.appendingPathComponent($0) } }
+            ((try? app.store.tracks(in: id)) ?? []).compactMap { $0.file.map { LibraryPaths.url(forFile: $0, musicDirectory: app.settings.musicDirectory) } }
         }
     }
 
@@ -313,7 +313,7 @@ final class USBModel: ObservableObject {
             guard let p = app.playlists.first(where: { $0.id == e.id }) else { return nil }
             let tracks = ((try? app.store.tracks(in: e.id)) ?? []).compactMap { t -> (URL, String, String, Double?, String?, Double)? in
                 guard let f = t.file else { return nil }
-                return (app.settings.musicDirectory.appendingPathComponent(f), t.artist, t.title, t.bpm, t.key?.musicalName, t.durationSeconds)
+                return (LibraryPaths.url(forFile: f, musicDirectory: app.settings.musicDirectory), t.artist, t.title, t.bpm, t.key?.musicalName, t.durationSeconds)
             }
             return .init(playlist: p.title, folder: e.folder, files: tracks)
         }

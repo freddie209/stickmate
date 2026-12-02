@@ -6,6 +6,9 @@ public actor SyncEngine {
     public var settings: ProcessorSettings
     let tokenProvider: @Sendable () -> String?
     let media = Media()
+    /// A music-folder check is running / another was asked for meanwhile.
+    var scanningMyMusic = false
+    var rescanMyMusic = false
 
     /// Called (on any thread) whenever something in the library changed, so the UI can refresh.
     let onChange: @Sendable (Change) -> Void
@@ -50,7 +53,8 @@ public actor SyncEngine {
     /// Re-reads the order from SoundCloud and downloads anything missing. Never re-downloads what you have.
     public func sync(playlistID: String, retryLocked: Bool = false) async throws {
         guard let rec = try store.playlists().first(where: { $0.id == playlistID }) else { return }
-        // Files added from this Mac: nothing to fetch.
+        // Files on this Mac: nothing to fetch from SoundCloud.
+        if rec.kind == .folder { await refreshMyMusicFolder(); return }
         guard rec.kind != .local else { return }
         let pl = try await client.playlist(url: rec.url)
         try placeholderTracks(for: pl)
@@ -183,7 +187,7 @@ public actor SyncEngine {
             let keep = try store.trackIDsKept(excluding: playlistID)
             for id in RemovalPlanner.filesToDelete(playlistTracks: ids, keptByOthers: keep) {
                 guard var t = try store.track(id), let file = t.file else { continue }
-                try? FileManager.default.removeItem(at: settings.musicDirectory.appendingPathComponent(file))
+                if let u = LibraryPaths.deletableURL(forFile: file, musicDirectory: settings.musicDirectory) { try? FileManager.default.removeItem(at: u) }
                 t.file = nil
                 t.status = .failed("Not downloaded (playlist unticked)")
                 try store.upsert(t)
@@ -225,7 +229,7 @@ public actor SyncEngine {
 
     func deleteFile(of t: TrackRecord, reason: String) throws {
         var t = t
-        if let f = t.file { try? FileManager.default.removeItem(at: settings.musicDirectory.appendingPathComponent(f)) }
+        if let f = t.file, let u = LibraryPaths.deletableURL(forFile: f, musicDirectory: settings.musicDirectory) { try? FileManager.default.removeItem(at: u) }
         t.file = nil
         t.removedAt = nil
         t.status = .failed(reason)
@@ -347,7 +351,7 @@ public actor SyncEngine {
             if rec.durationSeconds <= 31 && old.durationSeconds > rec.durationSeconds { rec.durationSeconds = old.durationSeconds }
             // SoundCloud said no, but we already have a copy (approved, attached, or from before): keep it.
             if lt.status != .downloaded, let f = old.file,
-               FileManager.default.fileExists(atPath: settings.musicDirectory.appendingPathComponent(f).path) {
+               FileManager.default.fileExists(atPath: LibraryPaths.url(forFile: f, musicDirectory: settings.musicDirectory).path) {
                 rec.file = f
                 rec.quality = old.quality
                 rec.bpm = old.bpm
@@ -358,7 +362,7 @@ public actor SyncEngine {
         if case .failed(let why) = lt.status { store.log("\(lt.artist) – \(lt.title)", why, trackID: lt.soundcloudID) }
         try? store.upsert(rec)
         if let f = rec.file, lt.status == .downloaded {
-            await Media().makeThumbnail(from: settings.musicDirectory.appendingPathComponent(f), id: lt.soundcloudID)
+            await Media().makeThumbnail(from: LibraryPaths.url(forFile: f, musicDirectory: settings.musicDirectory), id: lt.soundcloudID)
         } else if !FileManager.default.fileExists(atPath: Media.thumbnailURL(for: lt.soundcloudID).path),
                   let art = rec.artworkURL {
             await Media().makeThumbnail(fromRemote: art, id: lt.soundcloudID)

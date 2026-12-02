@@ -7,6 +7,7 @@ import StickmateCore
 //   stickmate analyse <file>...             BPM + key of local files
 //   stickmate playlist <url> [--aiff]       download a whole playlist into ~/Music/Stickmate
 //   stickmate track <url>                   download one track
+//   stickmate music-folder <folder>         list the playlists Stickmate would show for a music folder
 //
 // A SoundCloud session token is read from $STICKMATE_SC_TOKEN (the app uses the Keychain).
 
@@ -73,6 +74,12 @@ case "use":    // stickmate use <soundcloud track url> <approved candidate url> 
     let cand = AltCandidate(source: args[2].contains("bandcamp") ? .bandcamp : .youtube, url: args[2],
                             title: "", channel: "", durationSeconds: nil)
     printTrack(await TrackProcessor(client: client).attach(candidate: cand, to: info))
+
+case "music-folder":  // stickmate music-folder <folder> — what Stickmate would show for it (read-only)
+    for f in MyMusicFolder.scan(URL(fileURLWithPath: args[1], isDirectory: true)) {
+        let cloud = f.files.filter(MyMusicFolder.needsDownload).count
+        print("\(f.title): \(f.files.count) file\(f.files.count == 1 ? "" : "s")\(cloud > 0 ? " (\(cloud) only in iCloud)" : "")")
+    }
 
 case "playlists":  // stickmate playlists <profile url>
     for p in try await client.playlists(ofProfile: args[1]) { print("[\(p.kind.rawValue)] \(p.title) — \(p.url)") }

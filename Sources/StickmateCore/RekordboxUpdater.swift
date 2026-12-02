@@ -144,7 +144,7 @@ public struct RekordboxUpdater: Sendable {
         let items: [[String: Any]] = try playlists.map { p in
             let tracks: [[String: Any]] = try store.tracks(in: p.id).compactMap { t in
                 guard let f = t.file else { return nil }
-                var d: [String: Any] = ["path": musicDirectory.appendingPathComponent(f).path, "title": t.title, "artist": t.artist,
+                var d: [String: Any] = ["path": LibraryPaths.url(forFile: f, musicDirectory: musicDirectory).path, "title": t.title, "artist": t.artist,
                                         "lengthSeconds": t.durationSeconds]
                 if let bpm = t.bpm { d["bpm"] = bpm }
                 if let k = t.key { d["key"] = k.musicalName }

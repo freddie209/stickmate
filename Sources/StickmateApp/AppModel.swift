@@ -56,6 +56,9 @@ final class AppModel: ObservableObject {
 
     // Settings
     @AppStorage("musicFolder") var musicFolder = LibraryPaths.defaultMusicDirectory.path
+    /// Your own folder of music that isn't on SoundCloud ("" = none). Stickmate only reads it.
+    @AppStorage("myMusicFolder") var myMusicFolder = ""
+    var myMusicFolderURL: URL? { myMusicFolder.isEmpty ? nil : URL(fileURLWithPath: myMusicFolder, isDirectory: true) }
     @AppStorage("keepLosslessAsAIFF") var keepLosslessAsAIFF = false
     @AppStorage("syncIntervalHours") var syncIntervalHours = 0        // extra timed syncs; 0 = none (default)
     @AppStorage("syncOnOpen") var syncOnOpen = true
@@ -77,7 +80,7 @@ final class AppModel: ObservableObject {
 
     var settings: ProcessorSettings {
         ProcessorSettings(musicDirectory: URL(fileURLWithPath: musicFolder), keepLosslessAsAIFF: keepLosslessAsAIFF,
-                          removedBinDays: removedBinDays)
+                          removedBinDays: removedBinDays, myMusicFolder: myMusicFolderURL)
     }
 
     private init() {
@@ -102,6 +105,10 @@ final class AppModel: ObservableObject {
         }
         startScheduler()
         watchRekordboxQuit()
+        // Back in Stickmate after adding files in Finder: show them.
+        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.refreshMyMusic() }
+        }
     }
 
     // MARK: - Automatic sync
@@ -135,7 +142,8 @@ final class AppModel: ObservableObject {
     func runSyncAll(auto: Bool) async {
         guard syncing.isEmpty else { return }
         lastAutoSyncStamp = Date().timeIntervalSince1970
-        for p in syncedPlaylists {
+        if myMusicFolderURL != nil { await engine.refreshMyMusicFolder() }
+        for p in syncedPlaylists where p.isFromSoundCloud {
             currentSyncTitle = p.title
             await sync(p.id)
             if signInNeeded { break }
@@ -442,6 +450,10 @@ final class AppModel: ObservableObject {
     func removeFromPlaylistHere(_ ids: [String]) {
         guard case .playlist(let pid) = selection else { return }
         if pid == LocalFiles.playlistID { removeLocal(ids); return }
+        if playlists.first(where: { $0.id == pid })?.kind == .folder {
+            banner = "These are files in your music folder. To take one out, move or delete it in Finder (right-click → Show in Finder)."
+            return
+        }
         for id in ids { try? store.hide(trackID: id, in: pid) }
         let n = ids.count
         banner = "Removed \(n) track\(n == 1 ? "" : "s") from this playlist in Stickmate only — SoundCloud is unchanged. To undo, right-click the playlist → Removed in Stickmate…"
@@ -481,7 +493,7 @@ final class AppModel: ObservableObject {
 
     func reveal(_ t: TrackRecord) {
         guard let f = t.file else { return }
-        NSWorkspace.shared.activateFileViewerSelecting([settings.musicDirectory.appendingPathComponent(f)])
+        NSWorkspace.shared.activateFileViewerSelecting([LibraryPaths.url(forFile: f, musicDirectory: settings.musicDirectory)])
     }
 
     func open(_ s: String?) { if let s, let u = URL(string: s) { NSWorkspace.shared.open(u) } }
@@ -523,6 +535,19 @@ final class AppModel: ObservableObject {
 
     func addLocalFiles(_ urls: [URL]) {
         guard !urls.isEmpty else { return }
+        // With your own music folder chosen, everything not from SoundCloud lives there: copy them in.
+        if let root = myMusicFolderURL {
+            let r = MyMusicFolder.copyIn(urls, to: root)
+            var parts: [String] = []
+            if r.added.count == 1 { parts.append("Copied “\(r.added[0])” into \(root.lastPathComponent).") }
+            else if r.added.count > 1 { parts.append("Copied \(r.added.count) files into \(root.lastPathComponent).") }
+            if r.alreadyThere > 0 { parts.append("\(r.alreadyThere) \(r.alreadyThere == 1 ? "was" : "were") already there.") }
+            if !r.problems.isEmpty { parts.append("Couldn't add: " + r.problems.joined(separator: "; ") + ".") }
+            if !r.added.isEmpty { parts.append("Reading them now (BPM and key)…") }
+            banner = parts.isEmpty ? "There were no audio files in what you added." : parts.joined(separator: " ")
+            refreshMyMusic(force: true, select: !r.added.isEmpty)
+            return
+        }
         let n = LocalFiles.audioFiles(in: urls).count
         guard n > 0 else {
             banner = "There were no audio files in what you added."
@@ -544,6 +569,59 @@ final class AppModel: ObservableObject {
             }
             banner = parts.joined(separator: " ")
         }
+    }
+
+    // MARK: - Your own music folder
+
+    private var lastMyMusicRefresh = Date.distantPast
+
+    func chooseMyMusicFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.prompt = "Use This Folder"
+        panel.message = "Choose the folder for your music that isn't on SoundCloud. Music in it shows as a playlist, and each folder inside it becomes its own playlist. Stickmate only reads it — it never changes or deletes your files."
+        if !myMusicFolder.isEmpty { panel.directoryURL = myMusicFolderURL }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        myMusicFolder = url.path
+        settingsChanged()
+        banner = "Reading “\(url.lastPathComponent)”… New songs take a few seconds each (BPM and key)."
+        refreshMyMusic(force: true, select: true)
+    }
+
+    /// Takes the music-folder playlists out of Stickmate. The folder and its files are untouched.
+    func stopUsingMyMusicFolder() {
+        let name = myMusicFolderURL?.lastPathComponent ?? "your folder"
+        myMusicFolder = ""
+        settingsChanged()
+        if case .playlist(let id) = selection, playlists.first(where: { $0.id == id })?.kind == .folder { selection = .allTracks }
+        refreshMyMusic(force: true)
+        banner = "Stopped showing “\(name)”. Nothing in the folder was changed."
+    }
+
+    /// Looks for files added or removed in the music folder (quick; only new files take time).
+    func refreshMyMusic(force: Bool = false, select: Bool = false) {
+        guard force || (myMusicFolderURL != nil && Date().timeIntervalSince(lastMyMusicRefresh) > 5) else { return }
+        lastMyMusicRefresh = Date()
+        Task {
+            let r = await engine.refreshMyMusicFolder()
+            reload()
+            if select, let first = playlists.first(where: { $0.kind == .folder }), selection == nil || !isMyMusicSelected {
+                selection = .playlist(first.id)
+            }
+            if r.waitingForICloud > 0 {
+                banner = "\(r.waitingForICloud) file\(r.waitingForICloud == 1 ? " is" : "s are") downloading from iCloud. They'll appear when they're on this Mac."
+            } else if select, banner?.hasPrefix("Reading") == true || banner?.hasSuffix("(BPM and key)…") == true {
+                banner = r.added > 0 ? "Added \(r.added) song\(r.added == 1 ? "" : "s") from your music folder." : nil
+            }
+            if r.added + r.removed > 0 { scheduleRekordboxUpdate() }
+        }
+    }
+
+    var isMyMusicSelected: Bool {
+        if case .playlist(let id) = selection { return playlists.first { $0.id == id }?.kind == .folder }
+        return false
     }
 
     /// Removes files added from this Mac (Stickmate's copies only; the originals stay where they were).
@@ -606,4 +684,9 @@ extension TrackRecord {
         default: false
         }
     }
+}
+
+extension PlaylistRecord {
+    /// A SoundCloud playlist (not files on this Mac).
+    var isFromSoundCloud: Bool { kind != .local && kind != .folder }
 }

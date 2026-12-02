@@ -126,6 +126,17 @@ public enum LibraryPaths {
     }
 
     /// Makes a string safe as a file name on macOS *and* FAT/exFAT USB sticks.
+    /// Where a track's file is. Files Stickmate made are stored relative to the music folder;
+    /// files in your own music folder are stored as full paths (and are never deleted by Stickmate).
+    public static func url(forFile f: String, musicDirectory: URL) -> URL {
+        f.hasPrefix("/") ? URL(fileURLWithPath: f) : musicDirectory.appendingPathComponent(f)
+    }
+
+    /// Only files inside Stickmate's music folder may be deleted by Stickmate.
+    public static func deletableURL(forFile f: String, musicDirectory: URL) -> URL? {
+        f.hasPrefix("/") ? nil : musicDirectory.appendingPathComponent(f)
+    }
+
     public static func safeFileName(_ s: String, maxLength: Int = 120) -> String {
         let bad = CharacterSet(charactersIn: "/\\:*?\"<>|").union(.controlCharacters)
         var r = s.components(separatedBy: bad).joined(separator: " ")

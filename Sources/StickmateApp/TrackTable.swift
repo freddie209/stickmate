@@ -50,7 +50,7 @@ struct TrackTable: View {
             if ids.count == 1, let id = ids.first, let t = model.tracks.first(where: { $0.id == id }) {
                 TrackMenu(track: t)
             }
-            if case .playlist(let pid) = model.selection, !ids.isEmpty {
+            if case .playlist(let pid) = model.selection, !ids.isEmpty, !model.isMyMusicSelected {
                 Divider()
                 if pid == LocalFiles.playlistID {
                     Button(ids.count == 1 ? "Remove from Stickmate" : "Remove \(ids.count) from Stickmate") {

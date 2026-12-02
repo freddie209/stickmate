@@ -42,7 +42,10 @@ struct MainView: View {
             .searchable(text: $model.search, placement: .toolbar, prompt: "Search title, artist or key")
             .toolbar { toolbar }
         }
-        .onChange(of: model.selection) { model.reload() }
+        .onChange(of: model.selection) {
+            model.reload()
+            if model.isMyMusicSelected { model.refreshMyMusic() }
+        }
         .onChange(of: usb.volumes.map(\.id)) { old, new in
             // A stick was just plugged in: show its screen. Unplugged: leave its screen.
             if let added = new.first(where: { !old.contains($0) }) { model.selection = .usb(added) }
@@ -94,6 +97,7 @@ struct MainView: View {
             Menu {
                 Button("SoundCloud Playlist Link…") { model.showAddLink = true }
                 Button("Files from This Mac…") { model.chooseLocalFiles() }
+                Button(model.myMusicFolder.isEmpty ? "Your Own Music Folder…" : "Change Your Music Folder…") { model.chooseMyMusicFolder() }
             } label: { Label("Add", systemImage: "plus") }
                 .help("Add a SoundCloud playlist (⌘N) or audio files from this Mac (⌘O)")
             Button {
@@ -119,6 +123,7 @@ struct Sidebar: View {
     @EnvironmentObject var model: AppModel
     @ObservedObject var usb = USBModel.shared
     @State private var confirmUntick: PlaylistRecord?
+    @State private var confirmStopMyMusic = false
     @State private var playlistQuery = ""
 
     var body: some View {
@@ -160,9 +165,9 @@ struct Sidebar: View {
                     }
                     .selectionDisabled()
                 }
-                ForEach(model.syncedPlaylists.filter { PlaylistSearch.matches($0.title, query: playlistQuery) }) { p in
+                ForEach(model.syncedPlaylists.filter { $0.isFromSoundCloud && PlaylistSearch.matches($0.title, query: playlistQuery) }) { p in
                     HStack {
-                        Label(p.title, systemImage: p.kind == .likes ? "heart" : p.kind == .local ? "laptopcomputer" : "music.note.list").lineLimit(1)
+                        Label(p.title, systemImage: p.kind == .likes ? "heart" : "music.note.list").lineLimit(1)
                         Spacer()
                         if let pr = model.progress[p.id] {
                             ProgressView(value: Double(pr.done), total: Double(max(pr.total, 1)))
@@ -175,22 +180,16 @@ struct Sidebar: View {
                     }
                     .tag(SidebarItem.playlist(p.id))
                     .contextMenu {
-                        if p.kind == .local {
-                            Button("Add Files…") { model.chooseLocalFiles() }
-                            Button("Show in Finder") {
-                                NSWorkspace.shared.open(model.settings.musicDirectory.appendingPathComponent(LocalFiles.folderName))
-                            }
-                        } else {
-                            Button("Sync Now") { Task { await model.sync(p.id) } }
-                            Button("Try Locked Tracks Again") { Task { await model.sync(p.id, retryLocked: true) } }
-                            Button("Open on SoundCloud") { model.open(p.url) }
-                            Button("Removed in Stickmate…") { model.hiddenSheetFor = p }
-                            Divider()
-                            Button("Stop Syncing…") { confirmUntick = p }
-                        }
+                        Button("Sync Now") { Task { await model.sync(p.id) } }
+                        Button("Try Locked Tracks Again") { Task { await model.sync(p.id, retryLocked: true) } }
+                        Button("Open on SoundCloud") { model.open(p.url) }
+                        Button("Removed in Stickmate…") { model.hiddenSheetFor = p }
+                        Divider()
+                        Button("Stop Syncing…") { confirmUntick = p }
                     }
                 }
             }
+            onThisMac
         }
         .safeAreaInset(edge: .bottom) {
             Button { model.showManage = true } label: {
@@ -207,6 +206,64 @@ struct Sidebar: View {
         } message: { _ in
             Text("Tracks that are also in your other playlists are always kept.")
         }
+        .confirmationDialog("Stop showing “\(model.myMusicFolderURL?.lastPathComponent ?? "")” in Stickmate?", isPresented: $confirmStopMyMusic) {
+            Button("Stop Showing") { model.stopUsingMyMusicFolder() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Its playlists leave Stickmate (and rekordbox's Stickmate folder). The folder and every file in it stay exactly as they are.")
+        }
+    }
+
+    /// Music that isn't on SoundCloud: your own music folder (one playlist per folder) and files dragged in.
+    @ViewBuilder private var onThisMac: some View {
+        let mine = model.syncedPlaylists.filter { $0.kind == .folder }
+        let dragged = model.syncedPlaylists.filter { $0.kind == .local }
+        Section {
+            if model.myMusicFolder.isEmpty {
+                Button { model.chooseMyMusicFolder() } label: {
+                    Label("Choose a folder of your own music…", systemImage: "folder.badge.plus").foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("For music that isn't on SoundCloud. Each folder inside it shows here as a playlist.")
+            } else if mine.isEmpty {
+                Label("Nothing in “\(model.myMusicFolderURL?.lastPathComponent ?? "")” yet", systemImage: "folder")
+                    .foregroundStyle(.secondary)
+                    .contextMenu { myMusicMenu }
+            }
+            ForEach(mine + dragged) { p in
+                HStack {
+                    Label(p.title, systemImage: p.kind == .local ? "laptopcomputer" : "folder").lineLimit(1)
+                    Spacer()
+                    if let pr = model.progress[p.id], pr.done < pr.total {
+                        ProgressView(value: Double(pr.done), total: Double(max(pr.total, 1)))
+                            .progressViewStyle(.circular).controlSize(.mini)
+                    } else {
+                        Text("\(p.trackCount)").foregroundStyle(.secondary).monospacedDigit()
+                    }
+                }
+                .tag(SidebarItem.playlist(p.id))
+                .contextMenu {
+                    if p.kind == .local {
+                        Button("Add Files…") { model.chooseLocalFiles() }
+                        Button("Show in Finder") {
+                            NSWorkspace.shared.open(model.settings.musicDirectory.appendingPathComponent(LocalFiles.folderName))
+                        }
+                    } else {
+                        Button("Show in Finder") { NSWorkspace.shared.open(URL(fileURLWithPath: p.url)) }
+                        Button("Check for New Files") { model.refreshMyMusic(force: true) }
+                        Divider()
+                        myMusicMenu
+                    }
+                }
+            }
+        } header: {
+            Text("On This Mac")
+        }
+    }
+
+    @ViewBuilder private var myMusicMenu: some View {
+        Button("Change Music Folder…") { model.chooseMyMusicFolder() }
+        Button("Stop Showing “\(model.myMusicFolderURL?.lastPathComponent ?? "")”…") { confirmStopMyMusic = true }
     }
 
     private func row(_ title: String, _ icon: String, _ count: Int) -> some View {

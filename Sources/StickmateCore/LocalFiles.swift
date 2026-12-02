@@ -83,8 +83,8 @@ public enum LocalFiles {
 }
 
 extension TrackRecord {
-    /// Added from this Mac, not from SoundCloud.
-    public var isLocal: Bool { LocalFiles.isLocalTrackID(id) }
+    /// From this Mac (added, or in your music folder), not from SoundCloud.
+    public var isLocal: Bool { LocalFiles.isLocalTrackID(id) || MyMusicFolder.isFolderTrackID(id) }
 }
 
 extension SyncEngine {
@@ -111,16 +111,11 @@ extension SyncEngine {
             let size = (try? src.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
             let id = LocalFiles.trackID(fileName: name, size: size)
             if let existing = try? store.track(id), let f = existing.file,
-               fm.fileExists(atPath: settings.musicDirectory.appendingPathComponent(f).path) {
+               fm.fileExists(atPath: LibraryPaths.url(forFile: f, musicDirectory: settings.musicDirectory).path) {
                 appendToLocalPlaylist(id)
                 result.alreadyThere += 1
                 continue
             }
-            guard let probe = try? await media.probe(src), probe.durationSeconds > 0 else {
-                result.problems.append("\(name): couldn't read it as audio")
-                continue
-            }
-
             let dest = LocalFiles.freeDestination(for: name, in: dir)
             do {
                 try fm.copyItem(at: src, to: dest)
@@ -128,23 +123,13 @@ extension SyncEngine {
                 result.problems.append("\(name): couldn't copy it (\(error.localizedDescription))")
                 continue
             }
-
-            let tags = await media.tags(dest)
-            let parsed = LocalFiles.artistAndTitle(tags: tags, fileName: name)
-            var quality = probe.quality(origin: .attached)
-            if quality.codec == .wav, probe.codecName == "pcm_aiff" { quality.codec = .aiff }
-            var bpm: Double?, key: MusicalKey?
-            if probe.durationSeconds <= LocalFiles.analyseUpToSeconds, let a = try? await media.analyse(dest) {
-                bpm = a.bpm
-                key = a.key
+            guard let rec = await importedTrack(at: dest, id: id, storedAs: LocalFiles.folderName + "/" + dest.lastPathComponent) else {
+                try? fm.removeItem(at: dest)
+                result.problems.append("\(name): couldn't read it as audio")
+                continue
             }
-
-            let lt = LibraryTrack(soundcloudID: id, url: "", artist: parsed.artist, title: parsed.title, version: parsed.version,
-                                  uploader: "", durationSeconds: probe.durationSeconds, bpm: bpm, key: key, quality: quality,
-                                  file: LocalFiles.folderName + "/" + dest.lastPathComponent, status: .downloaded,
-                                  externalDownloadURL: nil, updatedAt: Date())
             do {
-                try store.upsert(TrackRecord(lt))
+                try store.upsert(rec)
             } catch {
                 try? fm.removeItem(at: dest)
                 result.problems.append("\(name): couldn't save it (\(error.localizedDescription))")
@@ -152,7 +137,7 @@ extension SyncEngine {
             }
             await media.makeThumbnail(from: dest, id: id)
             appendToLocalPlaylist(id)
-            result.added.append(parsed.artist.isEmpty ? parsed.title : "\(parsed.artist) – \(parsed.title)")
+            result.added.append(rec.artist.isEmpty ? rec.title : "\(rec.artist) – \(rec.title)")
             onChange(.track(id))
         }
         onChange(.playlists)
@@ -167,7 +152,7 @@ extension SyncEngine {
         guard !local.isEmpty else { return 0 }
         for id in local {
             guard let t = try store.track(id) else { continue }
-            if let f = t.file { try? FileManager.default.removeItem(at: settings.musicDirectory.appendingPathComponent(f)) }
+            if let f = t.file, let u = LibraryPaths.deletableURL(forFile: f, musicDirectory: settings.musicDirectory) { try? FileManager.default.removeItem(at: u) }
             try? FileManager.default.removeItem(at: Media.thumbnailURL(for: id))
             try store.deleteTrack(id)
         }
