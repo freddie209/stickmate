@@ -29,5 +29,14 @@
       <description><![CDATA[<p>Optional folders on a USB stick, like one per gig (Birmingham, Fred's party), each with its own playlists.</p>]]></description>
       <enclosure url="https://github.com/freddie209/stickmate/releases/download/v0.1.2/Stickmate-0.1.2.dmg" sparkle:edSignature="W9TCW37OCHXhd4L0+iOdNl8rFISdRBScl06QybUwzvOtnNsuwnjnPwlAQWGShXfp1LNmiqGHlAO2AhPbE2YpCQ==" length="52840554" type="application/octet-stream"/>
     </item>
+    <item>
+      <title>Stickmate 0.1.3</title>
+      <pubDate>Wed, 02 Dec 2026 11:14:28 +0000</pubDate>
+      <sparkle:version>31</sparkle:version>
+      <sparkle:shortVersionString>0.1.3</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[<p>Your own music folder: choose a folder of music that isn't on SoundCloud and Stickmate shows it as playlists (one per folder inside it), following what you add or remove in Finder.</p>]]></description>
+      <enclosure url="https://github.com/freddie209/stickmate/releases/download/v0.1.3/Stickmate-0.1.3.dmg" sparkle:edSignature="ZrlRIN4KDCGCvYCJGHC1cqT7UvlUPLvDMgmI4yTJHlTIz3YXKsq21bluJIUw4pK9jJbZt3xoJqTwYuX+BniSCw==" length="52918439" type="application/octet-stream"/>
+    </item>
   </channel>
 </rss>
