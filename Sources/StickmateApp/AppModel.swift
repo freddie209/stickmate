@@ -441,6 +441,7 @@ final class AppModel: ObservableObject {
     /// Takes tracks out of the selected playlist here (and in rekordbox), never on SoundCloud or Spotify.
     func removeFromPlaylistHere(_ ids: [String]) {
         guard case .playlist(let pid) = selection else { return }
+        if pid == LocalFiles.playlistID { removeLocal(ids); return }
         for id in ids { try? store.hide(trackID: id, in: pid) }
         let n = ids.count
         banner = "Removed \(n) track\(n == 1 ? "" : "s") from this playlist in Stickmate only — SoundCloud is unchanged. To undo, right-click the playlist → Removed in Stickmate…"
@@ -490,6 +491,72 @@ final class AppModel: ObservableObject {
         guard let link = strings.first(where: { $0.contains("soundcloud.com") }) else { return false }
         addPlaylist(url: link)
         return true
+    }
+
+    // MARK: - Files from this Mac
+
+    private var droppedFiles: [URL] = []
+
+    /// Audio files (or folders) dropped on the window arrive one by one; gather them for a moment
+    /// and add them together.
+    func queueDroppedFile(_ url: URL) {
+        let first = droppedFiles.isEmpty
+        if !droppedFiles.contains(url) { droppedFiles.append(url) }
+        guard first else { return }
+        Task {
+            try? await Task.sleep(for: .milliseconds(300))
+            let urls = droppedFiles
+            droppedFiles = []
+            addLocalFiles(urls)
+        }
+    }
+
+    func chooseLocalFiles() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.audio, .folder]
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = true
+        panel.message = "Choose audio files to add to Stickmate (MP3, M4A, WAV, AIFF or FLAC). Stickmate keeps its own copy."
+        panel.prompt = "Add"
+        if panel.runModal() == .OK { addLocalFiles(panel.urls) }
+    }
+
+    func addLocalFiles(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        let n = LocalFiles.audioFiles(in: urls).count
+        guard n > 0 else {
+            banner = "There were no audio files in what you added."
+            return
+        }
+        banner = n == 1 ? "Adding your file… (working out BPM and key)" : "Adding \(n) files… (working out BPM and key)"
+        Task {
+            let r = await engine.addLocalFiles(urls)
+            reload()
+            var parts: [String] = []
+            if r.added.count == 1 { parts.append("Added “\(r.added[0])” to \(LocalFiles.playlistTitle).") }
+            else if r.added.count > 1 { parts.append("Added \(r.added.count) files to \(LocalFiles.playlistTitle).") }
+            if r.alreadyThere > 0 { parts.append("\(r.alreadyThere) \(r.alreadyThere == 1 ? "was" : "were") already in Stickmate.") }
+            if !r.problems.isEmpty { parts.append("Couldn't add: " + r.problems.joined(separator: "; ") + ".") }
+            if !r.added.isEmpty {
+                parts.append("They'll go into rekordbox and can be ticked for a USB like any playlist.")
+                selection = .playlist(LocalFiles.playlistID)
+                scheduleRekordboxUpdate()
+            }
+            banner = parts.joined(separator: " ")
+        }
+    }
+
+    /// Removes files added from this Mac (Stickmate's copies only; the originals stay where they were).
+    func removeLocal(_ ids: [String]) {
+        Task {
+            let n = (try? await engine.removeLocalTracks(ids)) ?? 0
+            banner = "Removed \(n) file\(n == 1 ? "" : "s") from Stickmate. Your original\(n == 1 ? " is" : "s are") still on your Mac."
+            if (try? store.trackIDs(in: LocalFiles.playlistID))?.isEmpty ?? true, selection == .playlist(LocalFiles.playlistID) {
+                selection = .allTracks
+            }
+            reload()
+            scheduleRekordboxUpdate()
+        }
     }
 
     // MARK: - Sign-in

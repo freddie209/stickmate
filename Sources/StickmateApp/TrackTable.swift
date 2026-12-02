@@ -27,10 +27,12 @@ struct TrackTable: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
-                // Drop an audio file onto a track to use it for that track.
+                // Drop an audio file onto a SoundCloud track to use it for that track.
+                // (Onto a file from this Mac: add the dropped files alongside it.)
                 .dropDestination(for: URL.self) { urls, _ in
-                    guard let f = urls.first(where: { $0.isFileURL }) else { return false }
-                    model.attach(file: f, to: t)
+                    let files = urls.filter(\.isFileURL)
+                    guard let f = files.first else { return false }
+                    if t.isLocal { model.addLocalFiles(files) } else { model.attach(file: f, to: t) }
                     return true
                 }
             }
@@ -48,10 +50,16 @@ struct TrackTable: View {
             if ids.count == 1, let id = ids.first, let t = model.tracks.first(where: { $0.id == id }) {
                 TrackMenu(track: t)
             }
-            if case .playlist = model.selection, !ids.isEmpty {
+            if case .playlist(let pid) = model.selection, !ids.isEmpty {
                 Divider()
-                Button(ids.count == 1 ? "Remove from This Playlist (Stickmate Only)" : "Remove \(ids.count) from This Playlist (Stickmate Only)") {
-                    model.removeFromPlaylistHere(Array(ids))
+                if pid == LocalFiles.playlistID {
+                    Button(ids.count == 1 ? "Remove from Stickmate" : "Remove \(ids.count) from Stickmate") {
+                        model.removeLocal(Array(ids))
+                    }
+                } else {
+                    Button(ids.count == 1 ? "Remove from This Playlist (Stickmate Only)" : "Remove \(ids.count) from This Playlist (Stickmate Only)") {
+                        model.removeFromPlaylistHere(Array(ids))
+                    }
                 }
             }
         }
@@ -69,16 +77,9 @@ struct TrackMenu: View {
     let track: TrackRecord
     var body: some View {
         if track.hasFile { Button("Show in Finder") { model.reveal(track) } }
-        Button("Open on SoundCloud") { model.open(track.url) }
-        Divider()
-        if track.isLocked || track.quality?.origin == .youtube {
-            Button("Find Elsewhere…") { model.findElsewhereFor = track }
-        }
-        if let ext = track.externalDownloadURL { Button("Open Download Page") { model.open(ext) } }
-        Button("Attach a File…") { model.chooseFileToAttach(for: track) }
-        if !track.hasFile { Button("Try Again") { model.retry(track) } }
-        if track.removedAt != nil, track.hasFile {
-            Button("Delete Now", role: .destructive) { model.deleteRemovedNow(track) }
+        if !track.isLocal {
+            Button("Open on SoundCloud") { model.open(track.url) }
+            soundCloudItems
         }
         Divider()
         Button("Find to Buy on Beatport") {
@@ -88,6 +89,19 @@ struct TrackMenu: View {
         Button("Find to Buy on Bandcamp") {
             let q = "\(track.artist) \(track.title)".addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
             model.open("https://bandcamp.com/search?q=\(q)")
+        }
+    }
+
+    @ViewBuilder private var soundCloudItems: some View {
+        Divider()
+        if track.isLocked || track.quality?.origin == .youtube {
+            Button("Find Elsewhere…") { model.findElsewhereFor = track }
+        }
+        if let ext = track.externalDownloadURL { Button("Open Download Page") { model.open(ext) } }
+        Button("Attach a File…") { model.chooseFileToAttach(for: track) }
+        if !track.hasFile { Button("Try Again") { model.retry(track) } }
+        if track.removedAt != nil, track.hasFile {
+            Button("Delete Now", role: .destructive) { model.deleteRemovedNow(track) }
         }
     }
 }
@@ -110,6 +124,7 @@ struct TrackStatusView: View {
             case .youtube?: Label("From YouTube", systemImage: "checkmark.circle").foregroundStyle(.secondary)
                     .help("A copy you approved because SoundCloud wouldn't provide this track. Worth buying properly.")
             case .bandcamp?: Label("From Bandcamp", systemImage: "checkmark.circle").foregroundStyle(.secondary)
+            case .attached? where track.isLocal: Label("From this Mac", systemImage: "laptopcomputer").foregroundStyle(.secondary)
             case .attached?: Label("Your file", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
             default: Label("Downloaded", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
             }

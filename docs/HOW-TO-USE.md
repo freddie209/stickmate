@@ -16,6 +16,7 @@ When Stickmate opens for the first time, a short setup walks you through:
 
 - **Nothing to do.** Stickmate syncs when it opens and when your Mac wakes up: new tracks download, the order updates, and removed tracks are taken out. Closing the window keeps it running in the menu bar (🎵).
 - **Add or remove playlists:** use **Manage Playlists** (⇧⌘M), or drop a SoundCloud playlist link anywhere in the window.
+- **Add files from your Mac** (a recorded set, a track you bought): drag them onto the window, or click **+** → **Files from This Mac…** (⌘O). MP3, M4A, WAV, AIFF and FLAC work. They go in the **From this Mac** playlist and into rekordbox and onto your USB like any other playlist. Stickmate keeps its own copy; right-click → **Remove from Stickmate** deletes only that copy.
 - **Needs Attention:** tracks Stickmate couldn't get, or ones to check.
   - **Protected / Preview only:** the label locks these to SoundCloud's app. Stickmate searches for the same mix elsewhere, and you approve the matches in **Review Matches** (press ▶︎ to listen, then **Use This**, or **Approve All Strong**). They're marked **From YouTube**, so you know to buy them properly later.
   - **Get Download:** the free download is on another site. Click it, download the file, then drag it onto the track in Stickmate.

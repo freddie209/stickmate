@@ -55,22 +55,33 @@ public struct SoundCloudClient: Sendable {
     public func playlists(ofProfile profileURL: String) async throws -> [PlaylistSummary] {
         let base = profileURL.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
         var result: [PlaylistSummary] = []
-        if let mine = try? await ytdlp(["-J", "--flat-playlist", base + "/sets"]),
-           let obj = try? JSONSerialization.jsonObject(with: mine.stdout) as? [String: Any] {
-            for e in obj["entries"] as? [[String: Any]] ?? [] {
-                guard let u = e["url"] as? String else { continue }
-                result.append(PlaylistSummary(title: e["title"] as? String ?? Self.titleFromURL(u), url: u,
-                                              uploader: obj["uploader"] as? String, kind: .mine))
+        var firstError: Error?
+        var anyWorked = false
+        do {
+            let mine = try await ytdlp(["-J", "--flat-playlist", base + "/sets"])
+            anyWorked = true
+            if let obj = try? JSONSerialization.jsonObject(with: mine.stdout) as? [String: Any] {
+                for e in obj["entries"] as? [[String: Any]] ?? [] {
+                    guard let u = e["url"] as? String else { continue }
+                    result.append(PlaylistSummary(title: e["title"] as? String ?? Self.titleFromURL(u), url: u,
+                                                  uploader: obj["uploader"] as? String, kind: .mine))
+                }
             }
-        }
-        if let likes = try? await ytdlp(["-J", "--flat-playlist", base + "/likes"]),
-           let obj = try? JSONSerialization.jsonObject(with: likes.stdout) as? [String: Any] {
-            for e in obj["entries"] as? [[String: Any]] ?? [] {
-                guard let u = e["url"] as? String, u.contains("/sets/") else { continue }
-                result.append(PlaylistSummary(title: e["title"] as? String ?? Self.titleFromURL(u), url: u,
-                                              uploader: nil, kind: .liked))
+        } catch { firstError = error }
+        do {
+            let likes = try await ytdlp(["-J", "--flat-playlist", base + "/likes"])
+            anyWorked = true
+            if let obj = try? JSONSerialization.jsonObject(with: likes.stdout) as? [String: Any] {
+                for e in obj["entries"] as? [[String: Any]] ?? [] {
+                    guard let u = e["url"] as? String, u.contains("/sets/") else { continue }
+                    result.append(PlaylistSummary(title: e["title"] as? String ?? Self.titleFromURL(u), url: u,
+                                                  uploader: nil, kind: .liked))
+                }
             }
-        }
+        } catch { firstError = firstError ?? error }
+        // Both failed (no internet, a blocking network, signed out…): say why instead of showing
+        // an empty list.
+        if !anyWorked, let firstError { throw firstError }
         result.append(PlaylistSummary(title: "My Likes", url: base + "/likes", uploader: nil, kind: .likes))
         return result
     }
@@ -127,6 +138,9 @@ public struct SoundCloudClient: Sendable {
     /// Turns yt-dlp's errors into something a DJ can act on.
     static func friendly(code: Int32, message: String) -> StickmateError {
         let m = message.lowercased()
+        if m.contains("certificate_verify_failed") || m.contains("certificate verify failed") {
+            return .trackUnavailable("This Wi-Fi is blocking SoundCloud (it's checking secure connections, like a school or work filter). Switch to your phone's hotspot or home Wi-Fi, then try again.")
+        }
         if m.contains("404") || m.contains("not found") || m.contains("unable to download json") && m.contains("404") {
             return .trackUnavailable("This track has been deleted or made private on SoundCloud.")
         }

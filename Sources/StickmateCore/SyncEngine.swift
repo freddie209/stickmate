@@ -50,6 +50,8 @@ public actor SyncEngine {
     /// Re-reads the order from SoundCloud and downloads anything missing. Never re-downloads what you have.
     public func sync(playlistID: String, retryLocked: Bool = false) async throws {
         guard let rec = try store.playlists().first(where: { $0.id == playlistID }) else { return }
+        // Files added from this Mac: nothing to fetch.
+        guard rec.kind != .local else { return }
         let pl = try await client.playlist(url: rec.url)
         try placeholderTracks(for: pl)
 

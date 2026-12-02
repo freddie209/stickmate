@@ -25,6 +25,7 @@ struct StickmateApp: App {
             }
             CommandGroup(replacing: .newItem) {
                 Button("Add Playlist Link…") { model.showAddLink = true }.keyboardShortcut("n")
+                Button("Add Files from This Mac…") { model.chooseLocalFiles() }.keyboardShortcut("o")
                 Button("Manage Playlists…") { model.showManage = true }.keyboardShortcut("m", modifiers: [.command, .shift])
             }
             CommandMenu("Library") {

@@ -6,7 +6,7 @@ import GRDB
 /// A playlist Stickmate knows about. `isSynced` = ticked in Manage Playlists (kept downloaded).
 public struct PlaylistRecord: Codable, Hashable, Sendable, Identifiable, FetchableRecord, PersistableRecord {
     public static let databaseTableName = "playlist"
-    public enum Kind: String, Codable, Sendable { case mine, liked, likes, link }
+    public enum Kind: String, Codable, Sendable { case mine, liked, likes, link, local }
 
     public var id: String                 // SoundCloud playlist ID ("likes:<user>" for Likes)
     public var title: String
@@ -265,6 +265,15 @@ public final class LibraryStore: Sendable {
     // MARK: Tracks
 
     public func upsert(_ t: TrackRecord) throws { try db.write { try t.save($0) } }
+
+    /// Forgets a track completely (used for files added from this Mac when they're removed).
+    public func deleteTrack(_ id: String) throws {
+        try db.write { db in
+            try db.execute(sql: "DELETE FROM playlistEntry WHERE trackID = ?", arguments: [id])
+            try db.execute(sql: "DELETE FROM hiddenEntry WHERE trackID = ?", arguments: [id])
+            _ = try TrackRecord.deleteOne(db, key: id)
+        }
+    }
 
     public func track(_ id: String) throws -> TrackRecord? { try db.read { try TrackRecord.fetchOne($0, key: id) } }
 

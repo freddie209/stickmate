@@ -151,7 +151,7 @@ struct ManagePlaylistsView: View {
     // MARK: -
 
     private func load() async {
-        let synced = Set(model.playlists.filter(\.isSynced).map(\.url))
+        let synced = Set(model.playlists.filter { $0.isSynced && $0.kind != .local }.map(\.url))
         ticked = synced
         initiallyTicked = synced
         guard !model.profileURL.isEmpty else { return }
@@ -215,6 +215,7 @@ extension PlaylistRecord.Kind {
         case .liked: "Playlists you've liked"
         case .likes: "Your Likes"
         case .link: "Added by link"
+        case .local: LocalFiles.playlistTitle
         }
     }
 }

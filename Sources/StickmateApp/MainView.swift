@@ -51,11 +51,15 @@ struct MainView: View {
                 model.selection = .allTracks
             }
         }
-        // Drop a SoundCloud link anywhere in the window to add the playlist.
-        .onDrop(of: [.url, .plainText], isTargeted: nil) { providers in
+        // Drop a SoundCloud link anywhere in the window to add the playlist,
+        // or audio files from the Mac to add them to "From this Mac".
+        .onDrop(of: [.fileURL, .url, .plainText], isTargeted: nil) { providers in
             for p in providers {
                 _ = p.loadObject(ofClass: URL.self) { url, _ in
-                    if let url { Task { @MainActor in _ = model.handleDrop([url.absoluteString]) } }
+                    guard let url else { return }
+                    Task { @MainActor in
+                        if url.isFileURL { model.queueDroppedFile(url) } else { _ = model.handleDrop([url.absoluteString]) }
+                    }
                 }
                 if p.canLoadObject(ofClass: String.self) {
                     _ = p.loadObject(ofClass: String.self) { s, _ in
@@ -87,8 +91,11 @@ struct MainView: View {
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         ToolbarItemGroup {
-            Button { model.showAddLink = true } label: { Label("Add Playlist Link", systemImage: "plus") }
-                .help("Add a playlist by its SoundCloud link (⌘N)")
+            Menu {
+                Button("SoundCloud Playlist Link…") { model.showAddLink = true }
+                Button("Files from This Mac…") { model.chooseLocalFiles() }
+            } label: { Label("Add", systemImage: "plus") }
+                .help("Add a SoundCloud playlist (⌘N) or audio files from this Mac (⌘O)")
             Button {
                 if case .playlist(let id) = model.selection { Task { await model.sync(id) } } else { model.syncAll() }
             } label: { Label("Sync", systemImage: "arrow.triangle.2.circlepath") }
@@ -155,7 +162,7 @@ struct Sidebar: View {
                 }
                 ForEach(model.syncedPlaylists.filter { PlaylistSearch.matches($0.title, query: playlistQuery) }) { p in
                     HStack {
-                        Label(p.title, systemImage: p.kind == .likes ? "heart" : "music.note.list").lineLimit(1)
+                        Label(p.title, systemImage: p.kind == .likes ? "heart" : p.kind == .local ? "laptopcomputer" : "music.note.list").lineLimit(1)
                         Spacer()
                         if let pr = model.progress[p.id] {
                             ProgressView(value: Double(pr.done), total: Double(max(pr.total, 1)))
@@ -168,12 +175,19 @@ struct Sidebar: View {
                     }
                     .tag(SidebarItem.playlist(p.id))
                     .contextMenu {
-                        Button("Sync Now") { Task { await model.sync(p.id) } }
-                        Button("Try Locked Tracks Again") { Task { await model.sync(p.id, retryLocked: true) } }
-                        Button("Open on SoundCloud") { model.open(p.url) }
-                        Button("Removed in Stickmate…") { model.hiddenSheetFor = p }
-                        Divider()
-                        Button("Stop Syncing…") { confirmUntick = p }
+                        if p.kind == .local {
+                            Button("Add Files…") { model.chooseLocalFiles() }
+                            Button("Show in Finder") {
+                                NSWorkspace.shared.open(model.settings.musicDirectory.appendingPathComponent(LocalFiles.folderName))
+                            }
+                        } else {
+                            Button("Sync Now") { Task { await model.sync(p.id) } }
+                            Button("Try Locked Tracks Again") { Task { await model.sync(p.id, retryLocked: true) } }
+                            Button("Open on SoundCloud") { model.open(p.url) }
+                            Button("Removed in Stickmate…") { model.hiddenSheetFor = p }
+                            Divider()
+                            Button("Stop Syncing…") { confirmUntick = p }
+                        }
                     }
                 }
             }
@@ -226,11 +240,12 @@ struct EmptyLibraryView: View {
             Image(systemName: "music.note.list").font(.system(size: 48)).foregroundStyle(.tertiary)
             if model.playlists.isEmpty {
                 Text("No playlists yet").font(.title2.weight(.semibold))
-                Text("Choose your SoundCloud playlists, or drop a playlist link anywhere in this window.")
+                Text("Choose your SoundCloud playlists, or drop a playlist link or audio files anywhere in this window.")
                     .foregroundStyle(.secondary).multilineTextAlignment(.center)
                 HStack {
                     Button("Choose Playlists…") { model.showManage = true }.controlSize(.large).buttonStyle(.borderedProminent)
                     Button("Add a Link…") { model.showAddLink = true }.controlSize(.large)
+                    Button("Add Files…") { model.chooseLocalFiles() }.controlSize(.large)
                 }
             } else {
                 Text(model.search.isEmpty ? "Nothing here" : "No matches for “\(model.search)”").foregroundStyle(.secondary)

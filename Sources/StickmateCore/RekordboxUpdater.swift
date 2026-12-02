@@ -135,7 +135,7 @@ public struct RekordboxUpdater: Sendable {
                                         "lengthSeconds": t.durationSeconds]
                 if let bpm = t.bpm { d["bpm"] = bpm }
                 if let k = t.key { d["key"] = k.musicalName }
-                d["comment"] = t.url
+                if !t.url.isEmpty { d["comment"] = t.url }
                 return d
             }
             var item: [String: Any] = ["key": p.id, "name": p.title, "tracks": tracks]
