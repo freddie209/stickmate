@@ -20,5 +20,14 @@
       <description><![CDATA[<p>Add audio files from your Mac (drag them in, or + → Files from This Mac). Clear message when a Wi-Fi network blocks SoundCloud.</p>]]></description>
       <enclosure url="https://github.com/freddie209/stickmate/releases/download/v0.1.1/Stickmate-0.1.1.dmg" sparkle:edSignature="hbS3gGWL6D8dbNzphJ3mESztS9hH/k1GUDsmp6Wst2pt/ygRd2qebjr4TQwIy4D5/7kUE1cS2wy0MCBYF3srBQ==" length="52770004" type="application/octet-stream"/>
     </item>
+    <item>
+      <title>Stickmate 0.1.2</title>
+      <pubDate>Wed, 02 Dec 2026 10:30:31 +0000</pubDate>
+      <sparkle:version>29</sparkle:version>
+      <sparkle:shortVersionString>0.1.2</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[<p>Optional folders on a USB stick, like one per gig (Birmingham, Fred's party), each with its own playlists.</p>]]></description>
+      <enclosure url="https://github.com/freddie209/stickmate/releases/download/v0.1.2/Stickmate-0.1.2.dmg" sparkle:edSignature="W9TCW37OCHXhd4L0+iOdNl8rFISdRBScl06QybUwzvOtnNsuwnjnPwlAQWGShXfp1LNmiqGHlAO2AhPbE2YpCQ==" length="52840554" type="application/octet-stream"/>
+    </item>
   </channel>
 </rss>
