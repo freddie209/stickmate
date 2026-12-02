@@ -12,11 +12,15 @@ struct USBView: View {
     @State private var showFormat = false
     @State private var formatConfirm = ""
     @State private var query = ""
+    @State private var selectedFolderID: String?
+    @State private var folderSheet: GigFolderSheet?
 
     var body: some View {
         let ticks = usb.ticks(volume)
         let needed = usb.bytesNeeded(volume)
         let mode = usb.mode(volume)
+        let folders = usb.folders(volume)
+        let folder = folders.first { $0.id == selectedFolderID } ?? folders.first
         VStack(spacing: 0) {
             header(mode: mode)
             Divider()
@@ -24,6 +28,8 @@ struct USBView: View {
                 formatWarning
                 Divider()
             }
+            folderBar(folders, selected: folder)
+            Divider()
             List {
                 Section {
                     HStack {
@@ -32,11 +38,19 @@ struct USBView: View {
                         if !query.isEmpty { Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.borderless) }
                     }
                     ForEach(model.syncedPlaylists.filter { PlaylistSearch.matches($0.title, query: query) }) { p in
-                        Toggle(isOn: Binding(get: { ticks.contains(p.id) }, set: { _ in usb.toggle(p.id, on: volume) })) {
+                        Toggle(isOn: Binding(
+                            get: { folder.map { usb.isTicked(p.id, in: $0.id, on: volume) } ?? ticks.contains(p.id) },
+                            set: { _ in if let folder { usb.toggle(p.id, in: folder.id, on: volume) } else { usb.toggle(p.id, on: volume) } })) {
                             HStack {
                                 Text(p.title)
+                                if folder != nil {
+                                    let elsewhere = folders.filter { $0.id != folder?.id && $0.playlistIDs.contains(p.id) }.map(\.name)
+                                    if !elsewhere.isEmpty {
+                                        Text("also in \(elsewhere.joined(separator: ", "))").font(.caption).foregroundStyle(.secondary)
+                                    }
+                                }
                                 Spacer()
-                                if usb.contents[volume.id]?.playlistNames.contains(p.title) == true {
+                                if usb.isOnStick(p, folder: folder, on: volume) {
                                     Text("on the stick").font(.caption).foregroundStyle(.green)
                                 }
                                 let ready = usb.files(for: [p.id]).count
@@ -49,9 +63,9 @@ struct USBView: View {
                     }
                 } header: {
                     HStack {
-                        Text("Playlists for this stick")
+                        Text(folder.map { "Playlists in “\($0.name)”" } ?? "Playlists for this stick")
                         Spacer()
-                        presetsMenu
+                        presetsMenu(folder: folder)
                     }
                 }
                 let leftovers = usb.plan(volume).leftovers
@@ -64,14 +78,16 @@ struct USBView: View {
             Divider()
             stepView
             Divider()
-            footer(needed: needed, ticked: ticks.count)
+            footer(needed: needed, ticked: ticks.count, folders: folders.count)
         }
         .navigationTitle(volume.name)
         .navigationSubtitle("\(volume.formatName) · \(volume.freeBytes.sizeText) free of \(volume.capacityBytes.sizeText)")
         .sheet(isPresented: Binding(get: { usb.stepNeedsSheet }, set: { if !$0 { usb.dismissStep() } })) {
             ScrollView { stepSheet.padding(20) }.frame(width: 560, height: 380)
         }
-        .sheet(isPresented: $showSavePreset) { savePresetSheet }
+        .sheet(isPresented: $showSavePreset) { savePresetSheet(folder: folder) }
+        .sheet(item: $folderSheet) { FolderNameSheet(sheet: $0, volume: volume, selected: $selectedFolderID) }
+        .onChange(of: volume.id) { selectedFolderID = nil }
         .sheet(isPresented: $showFormat) { formatSheet }
         .task(id: volume.id) { await usb.read(volume) }
     }
@@ -110,13 +126,51 @@ struct USBView: View {
         .padding(10).background(.orange.opacity(0.12))
     }
 
-    private var presetsMenu: some View {
+    /// Optional gig folders: none → a quiet "New Folder" offer; some → pick one, rename, reorder, delete.
+    private func folderBar(_ folders: [GigFolder], selected: GigFolder?) -> some View {
+        HStack(spacing: 8) {
+            if folders.isEmpty {
+                Image(systemName: "folder").foregroundStyle(.secondary)
+                Text("Optional: put playlists in folders on the stick, like one per gig.")
+                    .font(.callout).foregroundStyle(.secondary)
+                Spacer()
+                Button("New Folder…") { folderSheet = .new }
+            } else {
+                Image(systemName: "folder.fill").foregroundStyle(.secondary)
+                Picker("Folder", selection: Binding(get: { selected?.id ?? "" }, set: { selectedFolderID = $0 })) {
+                    ForEach(folders) { g in Text("\(g.name) (\(g.playlistIDs.count))").tag(g.id) }
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .fixedSize()
+                if let selected {
+                    Menu {
+                        Button("Rename “\(selected.name)”…") { folderSheet = .rename(selected) }
+                        Button("Move Left") { usb.moveFolder(selected.id, by: -1, on: volume) }.disabled(folders.first?.id == selected.id)
+                        Button("Move Right") { usb.moveFolder(selected.id, by: 1, on: volume) }.disabled(folders.last?.id == selected.id)
+                        Divider()
+                        Button(folders.count == 1 ? "Delete Folder (back to no folders)" : "Delete “\(selected.name)”", role: .destructive) {
+                            usb.deleteFolder(selected.id, on: volume)
+                            selectedFolderID = nil
+                        }
+                    } label: { Image(systemName: "ellipsis.circle") }
+                    .menuStyle(.borderlessButton).fixedSize()
+                    .help("Rename, move or delete this folder. Deleting it never deletes any music.")
+                }
+                Spacer()
+                Button("New Folder…") { folderSheet = .new }
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 8)
+    }
+
+    private func presetsMenu(folder: GigFolder?) -> some View {
         Menu("Presets") {
             ForEach(usb.presets.keys.sorted(), id: \.self) { name in
-                Button(name) { usb.applyPreset(name, to: volume) }
+                Button(name) { usb.applyPreset(name, to: volume, folder: folder?.id) }
             }
             if !usb.presets.isEmpty { Divider() }
-            Button("Save Ticks as Preset…") { newPresetName = ""; showSavePreset = true }
+            Button(folder.map { "Save “\($0.name)” as Preset…" } ?? "Save Ticks as Preset…") { newPresetName = ""; showSavePreset = true }
             if !usb.presets.isEmpty {
                 Menu("Delete Preset") {
                     ForEach(usb.presets.keys.sorted(), id: \.self) { name in Button(name) { usb.deletePreset(name) } }
@@ -180,11 +234,18 @@ struct USBView: View {
         case .exportInRekordbox:
             VStack(alignment: .leading, spacing: 8) {
                 Text("One step in rekordbox").font(.headline)
-                Text("""
+                let gigs = usb.folders(volume).map(\.name)
+                Text(gigs.isEmpty ? """
                 1. Open rekordbox and switch to EXPORT mode (the menu at the top left).
                 2. In the tree on the left, open Playlists → Stickmate. You'll see a folder called “USB” with your ticked playlists.
                 3. Find your stick “\(volume.name)” under Devices, and drag the “USB” folder onto it. Wait until rekordbox finishes exporting.
                 4. Come back here and click Check the Stick.
+                """ : """
+                1. Open rekordbox and switch to EXPORT mode (the menu at the top left).
+                2. In the tree on the left, open Playlists → Stickmate → USB. You'll see your folders: \(gigs.joined(separator: ", ")).
+                3. Find your stick “\(volume.name)” under Devices, and drag each of those folders onto it, one at a time. Wait until rekordbox finishes each export.
+                4. Come back here and click Check the Stick.
+                On the decks, choose the USB, then Playlist, and you'll see your folders.
                 """)
                 .font(.callout).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 HStack {
@@ -214,10 +275,10 @@ struct USBView: View {
         }
     }
 
-    private func footer(needed: Int64, ticked: Int) -> some View {
+    private func footer(needed: Int64, ticked: Int, folders: Int) -> some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
-                Text("\(ticked) playlist\(ticked == 1 ? "" : "s") ticked · \(needed.sizeText) of music").font(.callout)
+                Text("\(ticked) playlist\(ticked == 1 ? "" : "s")\(folders > 0 ? " in \(folders) folder\(folders == 1 ? "" : "s")" : " ticked") · \(needed.sizeText) of music").font(.callout)
                 let fits = needed < volume.freeBytes + (usb.contents[volume.id]?.hasRekordboxData == true ? volume.capacityBytes / 2 : 0)
                 Text(fits ? "\(volume.freeBytes.sizeText) free on the stick" : "That's more than fits on this stick")
                     .font(.caption).foregroundStyle(fits ? Color.secondary : Color.red)
@@ -234,14 +295,14 @@ struct USBView: View {
 
     private var isBusy: Bool { if case .working = usb.step { true } else { false } }
 
-    private var savePresetSheet: some View {
+    private func savePresetSheet(folder: GigFolder?) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Save these ticks as a preset").font(.headline)
             TextField("e.g. Black tie, House party", text: $newPresetName).textFieldStyle(.roundedBorder)
             HStack {
                 Spacer()
                 Button("Cancel") { showSavePreset = false }.keyboardShortcut(.cancelAction)
-                Button("Save") { usb.savePreset(newPresetName, from: volume); showSavePreset = false }
+                Button("Save") { usb.savePreset(newPresetName, from: volume, folder: folder?.id); showSavePreset = false }
                     .keyboardShortcut(.defaultAction).disabled(newPresetName.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }
@@ -266,5 +327,53 @@ struct USBView: View {
             }
         }
         .padding(20).frame(width: 420)
+    }
+}
+
+/// New gig folder, or renaming one.
+enum GigFolderSheet: Identifiable {
+    case new, rename(GigFolder)
+    var id: String { if case .rename(let g) = self { g.id } else { "new" } }
+}
+
+/// Name a new gig folder, or rename one.
+private struct FolderNameSheet: View {
+    @ObservedObject var usb = USBModel.shared
+    @Environment(\.dismiss) var dismiss
+    let sheet: GigFolderSheet
+    let volume: USBVolume
+    @Binding var selected: String?
+    @State private var name = ""
+
+    private var renaming: GigFolder? { if case .rename(let g) = sheet { g } else { nil } }
+    private var free: Bool { usb.folderNameFree(name, on: volume, except: renaming?.id) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(renaming == nil ? "New folder on “\(volume.name)”" : "Rename “\(renaming!.name)”").font(.headline)
+            if renaming == nil {
+                Text(usb.usesFolders(volume)
+                     ? "Then tick the playlists that go in it."
+                     : "Then tick the playlists that go in it. The playlists you've already ticked go into this first folder.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            TextField("e.g. Birmingham, Fred's party", text: $name).textFieldStyle(.roundedBorder).onSubmit(save)
+            if !name.trimmingCharacters(in: .whitespaces).isEmpty && !free {
+                Text("There's already a folder called that on this stick.").font(.caption).foregroundStyle(.red)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(renaming == nil ? "Create" : "Rename", action: save).keyboardShortcut(.defaultAction).disabled(!free)
+            }
+        }
+        .padding(20).frame(width: 400)
+        .onAppear { name = renaming?.name ?? "" }
+    }
+
+    private func save() {
+        guard free else { return }
+        if let g = renaming { usb.renameFolder(g.id, to: name, on: volume) } else { selected = usb.addFolder(name, on: volume).id }
+        dismiss()
     }
 }

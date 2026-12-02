@@ -13,7 +13,7 @@
 //!   restore --backup DIR [--db PATH]
 
 use anyhow::{anyhow, bail, Context, Result};
-use rbox::masterdb::{MasterDb, NewDjmdContent, PlaylistType};
+use rbox::masterdb::{DjmdPlaylist, MasterDb, NewDjmdContent, PlaylistType};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -59,10 +59,24 @@ struct UsbFolder {
     name: String,
     rekordbox_id: Option<String>,
     /// Keys of playlists (from `playlists`) to mirror into the USB folder.
+    #[serde(default)]
     playlist_keys: Vec<String>,
+    /// Optional gig folders inside the USB folder, each with its own playlists.
+    /// When given, `playlist_keys` is ignored and mirror IDs are keyed "<group key>\u{1f}<playlist key>".
+    groups: Option<Vec<UsbGroup>>,
     /// Rekordbox IDs of mirror playlists from a previous run, by key.
     #[serde(default)]
     mirror_ids: HashMap<String, String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UsbGroup {
+    /// Stickmate's stable key for the folder (so renaming it renames, not recreates).
+    key: String,
+    name: String,
+    rekordbox_id: Option<String>,
+    playlist_keys: Vec<String>,
 }
 
 #[derive(Deserialize, Clone)]
@@ -89,6 +103,8 @@ struct ApplyResult {
     playlist_ids: HashMap<String, String>,
     usb_folder_id: Option<String>,
     usb_mirror_ids: HashMap<String, String>,
+    /// Gig folder key → rekordbox folder ID.
+    usb_group_ids: HashMap<String, String>,
     /// All IDs Stickmate owns after this run (store and send back next time).
     owned_ids: Vec<String>,
     tracks_added_to_collection: usize,
@@ -452,38 +468,105 @@ fn apply(db: &mut MasterDb, plan: &Plan) -> Result<ApplyResult> {
             }
         };
         let current = db.get_playlist_children(&usb_id)?;
-        let wanted: HashSet<&String> = usb.playlist_keys.iter().collect();
-        for (key, id) in &usb.mirror_ids {
-            if !wanted.contains(key) && owned.contains(id) && current.iter().any(|c| &c.id == id) {
-                db.delete_playlist(id)?;
-                owned.remove(id);
-                res.playlists_deleted += 1;
-            }
-        }
-        for key in &usb.playlist_keys {
-            let Some(src) = plan.playlists.iter().find(|p| &p.key == key) else { continue };
-            let mirror = usb
-                .mirror_ids
-                .get(key)
-                .filter(|id| owned.contains(*id) && current.iter().any(|c| &c.id == *id))
-                .cloned();
-            let mid = match mirror {
+        let mut keep_children: HashSet<String> = HashSet::new();
+        // The planned playlist `key` as a mirror called `name` inside `parent`; reuses `existing` if it's still there.
+        let put_mirror = |db: &mut MasterDb,
+                              parent: &String,
+                              siblings: &[DjmdPlaylist],
+                              existing: Option<&String>,
+                              key: &String,
+                              owned: &mut HashSet<String>,
+                              res: &mut ApplyResult|
+         -> Result<Option<String>> {
+            let Some(src) = plan.playlists.iter().find(|p| &p.key == key) else { return Ok(None) };
+            let mid = match existing.filter(|id| owned.contains(*id) && siblings.iter().any(|c| &c.id == *id)) {
                 Some(id) => {
-                    if current.iter().any(|c| c.id == id && c.name != src.name) {
-                        db.rename_playlist(&id, src.name.clone())?;
+                    if siblings.iter().any(|c| &c.id == id && c.name != src.name) {
+                        db.rename_playlist(id, src.name.clone())?;
                     }
-                    id
+                    id.clone()
                 }
                 None => {
-                    let pl = db.create_playlist(src.name.clone(), Some(usb_id.clone()), None, None, None)?;
+                    let pl = db.create_playlist(src.name.clone(), Some(parent.clone()), None, None, None)?;
                     owned.insert(pl.id.clone());
                     res.playlists_created += 1;
                     pl.id
                 }
             };
             let desired: Vec<String> = src.tracks.iter().filter_map(|t| content_ids.get(&t.path).cloned()).collect();
-            sync_songs(db, &mid, &desired, &mut res)?;
-            res.usb_mirror_ids.insert(key.clone(), mid);
+            sync_songs(db, &mid, &desired, res)?;
+            Ok(Some(mid))
+        };
+        match &usb.groups {
+            Some(groups) => {
+                for g in groups {
+                    let existing = g
+                        .rekordbox_id
+                        .as_ref()
+                        .filter(|id| owned.contains(*id))
+                        .and_then(|id| current.iter().find(|c| &c.id == id && c.attribute == PlaylistType::Folder));
+                    let gid = match existing {
+                        Some(f) => {
+                            if f.name != g.name {
+                                db.rename_playlist(&f.id, g.name.clone())?;
+                            }
+                            f.id.clone()
+                        }
+                        None => {
+                            let f = db.create_playlist_folder(g.name.clone(), Some(usb_id.clone()), None)?;
+                            owned.insert(f.id.clone());
+                            res.playlists_created += 1;
+                            f.id
+                        }
+                    };
+                    keep_children.insert(gid.clone());
+                    let inside = db.get_playlist_children(&gid)?;
+                    let mut keep_inside = HashSet::new();
+                    for key in &g.playlist_keys {
+                        let mkey = format!("{}\u{1f}{}", g.key, key);
+                        if let Some(mid) = put_mirror(db, &gid, &inside, usb.mirror_ids.get(&mkey), key, &mut owned, &mut res)? {
+                            keep_inside.insert(mid.clone());
+                            res.usb_mirror_ids.insert(mkey, mid);
+                        }
+                    }
+                    for c in &inside {
+                        if !keep_inside.contains(&c.id) && owned.contains(&c.id) {
+                            db.delete_playlist(&c.id)?;
+                            owned.remove(&c.id);
+                            res.playlists_deleted += 1;
+                        }
+                    }
+                    res.usb_group_ids.insert(g.key.clone(), gid);
+                }
+            }
+            None => {
+                for key in &usb.playlist_keys {
+                    if let Some(mid) = put_mirror(db, &usb_id, &current, usb.mirror_ids.get(key), key, &mut owned, &mut res)? {
+                        keep_children.insert(mid.clone());
+                        res.usb_mirror_ids.insert(key.clone(), mid);
+                    }
+                }
+            }
+        }
+        // Anything else of ours in the USB folder (unticked playlists, deleted gig folders, or the other layout).
+        // A folder is only removed when everything in it is ours.
+        for c in &current {
+            if keep_children.contains(&c.id) || !owned.contains(&c.id) {
+                continue;
+            }
+            if c.attribute == PlaylistType::Folder {
+                let inside = db.get_playlist_children(&c.id)?;
+                if inside.iter().any(|x| !owned.contains(&x.id)) {
+                    res.warnings.push(format!("Kept the folder \"{}\" in rekordbox: it has playlists Stickmate didn't make.", c.name));
+                    continue;
+                }
+                for x in &inside {
+                    owned.remove(&x.id);
+                }
+            }
+            db.delete_playlist(&c.id)?;
+            owned.remove(&c.id);
+            res.playlists_deleted += 1;
         }
         res.usb_folder_id = Some(usb_id);
     }

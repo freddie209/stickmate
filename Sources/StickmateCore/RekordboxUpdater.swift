@@ -37,7 +37,18 @@ public struct RekordboxUpdater: Sendable {
         var playlistIds: [String: String] = [:]
         var usbFolderId: String?
         var usbMirrorIds: [String: String]?
+        /// Gig folder key → rekordbox folder ID, and the gig folders last sent (nil = no gig folders).
+        var usbGroupIds: [String: String]?
+        var usbGroups: [GigFolder]?
         var planHash: String?
+
+        /// The USB folder as it was last set up (used when only the playlists changed).
+        func savedLayout(synced: [String]) -> USBLayout? {
+            if let groups = usbGroups {
+                return .folders(groups.map { g in var g = g; g.playlistIDs = g.playlistIDs.filter(synced.contains); return g })
+            }
+            return usbMirrorIds.map { m in .flat(synced.filter { m[$0] != nil }) }
+        }
     }
 
     /// Name of the folder (inside "Stickmate" in rekordbox) that holds exactly the playlists ticked for the USB.
@@ -71,8 +82,8 @@ public struct RekordboxUpdater: Sendable {
     }
 
     /// Brings rekordbox up to date. Safe to call often: does nothing when nothing changed.
-    /// - Parameter usbTicked: Stickmate playlist IDs ticked for the USB, in order (nil = leave the USB folder alone).
-    public func update(rekordboxRunning: Bool, force: Bool = false, usbTicked: [String]? = nil) async -> Outcome {
+    /// - Parameter usb: what the USB folder should hold: ticked playlists, or gig folders of them (nil = leave it as it was).
+    public func update(rekordboxRunning: Bool, force: Bool = false, usb: USBLayout? = nil) async -> Outcome {
         guard Self.isInstalled else { return .notInstalled }
         guard let helper = Self.helperURL() else { return .failed("the rekordbox helper is missing — reinstall Stickmate") }
         var state = (try? JSONDecoder().decode(State.self, from: Data(contentsOf: stateURL))) ?? State()
@@ -82,10 +93,10 @@ public struct RekordboxUpdater: Sendable {
         if syncedCount == 0 && state.rootFolderId == nil { return .noChanges }
 
         let plan: [String: Any]
-        do { plan = try buildPlan(state: state, usbTicked: usbTicked) } catch { return .failed(error.localizedDescription) }
+        do { plan = try buildPlan(state: state, usb: usb) } catch { return .failed(error.localizedDescription) }
         let planData = try! JSONSerialization.data(withJSONObject: plan, options: [.sortedKeys])
         // Hash only the content (not the IDs) so "nothing changed" is detected reliably.
-        let hashInput: [String: Any] = ["playlists": plan["playlists"] ?? [], "usb": usbTicked ?? []]
+        let hashInput: [String: Any] = ["playlists": plan["playlists"] ?? [], "usb": usb?.hashValue ?? []]
         let hash = SHA256.hash(data: try! JSONSerialization.data(withJSONObject: hashInput, options: [.sortedKeys]))
             .map { String(format: "%02x", $0) }.joined()
         if !force, hash == state.planHash { return .noChanges }
@@ -107,9 +118,11 @@ public struct RekordboxUpdater: Sendable {
             state.rootFolderId = obj["rootFolderId"] as? String
             state.ownedIds = obj["ownedIds"] as? [String] ?? state.ownedIds
             state.playlistIds = obj["playlistIds"] as? [String: String] ?? state.playlistIds
-            if usbTicked != nil {
+            if let usb {
                 state.usbFolderId = obj["usbFolderId"] as? String ?? state.usbFolderId
                 state.usbMirrorIds = obj["usbMirrorIds"] as? [String: String] ?? state.usbMirrorIds
+                state.usbGroupIds = obj["usbGroupIds"] as? [String: String] ?? state.usbGroupIds
+                if case .folders(let groups) = usb { state.usbGroups = groups } else { state.usbGroups = nil }
             }
             state.planHash = hash
             try JSONEncoder().encode(state).write(to: stateURL, options: .atomic)
@@ -126,7 +139,7 @@ public struct RekordboxUpdater: Sendable {
 
     /// What the Stickmate folder in rekordbox should contain: every synced playlist, in order,
     /// with the tracks that have a file.
-    func buildPlan(state: State, usbTicked: [String]? = nil) throws -> [String: Any] {
+    func buildPlan(state: State, usb: USBLayout? = nil) throws -> [String: Any] {
         let playlists = try store.playlists().filter(\.isSynced)
         let items: [[String: Any]] = try playlists.map { p in
             let tracks: [[String: Any]] = try store.tracks(in: p.id).compactMap { t in
@@ -144,13 +157,22 @@ public struct RekordboxUpdater: Sendable {
         }
         var plan: [String: Any] = ["rootFolderName": "Stickmate", "ownedIds": state.ownedIds, "playlists": items]
         if let root = state.rootFolderId { plan["rootFolderId"] = root }
-        // Keep the USB folder as it was unless new ticks are given.
-        let ticks = usbTicked ?? state.usbMirrorIds.map { m in playlists.map(\.id).filter { m[$0] != nil } }
-        if let ticks {
-            var usb: [String: Any] = ["name": Self.usbFolderName, "playlistKeys": ticks.filter { id in playlists.contains { $0.id == id } },
-                                      "mirrorIds": state.usbMirrorIds ?? [:]]
-            if let id = state.usbFolderId { usb["rekordboxId"] = id }
-            plan["usbFolder"] = usb
+        // Keep the USB folder as it was unless a new layout is given.
+        let synced = playlists.map(\.id)
+        if let layout = usb ?? state.savedLayout(synced: synced) {
+            var folder: [String: Any] = ["name": Self.usbFolderName, "mirrorIds": state.usbMirrorIds ?? [:]]
+            switch layout {
+            case .flat(let ids):
+                folder["playlistKeys"] = ids.filter(synced.contains)
+            case .folders(let groups):
+                folder["groups"] = groups.map { g -> [String: Any] in
+                    var d: [String: Any] = ["key": g.id, "name": g.name, "playlistKeys": g.playlistIDs.filter(synced.contains)]
+                    if let id = state.usbGroupIds?[g.id] { d["rekordboxId"] = id }
+                    return d
+                }
+            }
+            if let id = state.usbFolderId { folder["rekordboxId"] = id }
+            plan["usbFolder"] = folder
         }
         return plan
     }

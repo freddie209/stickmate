@@ -31,6 +31,8 @@ When Stickmate opens for the first time, a short setup walks you through:
 4. **The one step in rekordbox:** switch to **EXPORT** mode, open **Playlists → Stickmate**, and drag the **USB** folder onto your stick under **Devices**. Wait for the export to finish.
 5. Back in Stickmate, click **Check the Stick**, then **Eject**.
 
+**Optional: folders on the stick** (one per gig, say "Birmingham" and "Fred's party"). On the stick's screen, click **New Folder…**, name it, then tick the playlists that go in it. Make as many as you like, and the same playlist can be in more than one. In rekordbox (step 4), open **Stickmate → USB** and drag each folder onto the stick. On the decks: choose the USB, then **Playlist**, and your folders are there. Delete the last folder to go back to plain ticks; this never deletes any music.
+
 Not using Pioneer decks? Set the stick to **Plain folders** at the top of its screen. Stickmate then writes one folder per playlist (`01 - Artist - Title.mp3`) plus a rekordbox XML file, with no rekordbox needed.
 
 ## If something goes wrong

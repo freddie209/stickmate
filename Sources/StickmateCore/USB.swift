@@ -27,6 +27,39 @@ public struct USBVolume: Identifiable, Hashable, Sendable {
     }
 }
 
+/// A folder on the stick holding some playlists, e.g. one per gig ("Birmingham", "Fred's party").
+public struct GigFolder: Codable, Hashable, Sendable, Identifiable {
+    public var id: String
+    public var name: String
+    /// Playlists in this folder, in order.
+    public var playlistIDs: [String]
+    public init(id: String = UUID().uuidString, name: String, playlistIDs: [String] = []) {
+        self.id = id; self.name = name; self.playlistIDs = playlistIDs
+    }
+}
+
+/// What goes on a stick: ticked playlists, or (optionally) gig folders of playlists.
+public enum USBLayout: Sendable, Equatable {
+    case flat([String])
+    case folders([GigFolder])
+
+    /// Stable description for "did anything change?".
+    var hashValue: Any {
+        switch self {
+        case .flat(let ids): ids
+        case .folders(let gs): gs.map { [$0.id, $0.name] + $0.playlistIDs }
+        }
+    }
+
+    /// Every playlist on the stick, as "Folder › Playlist" with gig folders, or just the name without.
+    public func displayNames(title: (String) -> String?) -> [String] {
+        switch self {
+        case .flat(let ids): ids.compactMap(title)
+        case .folders(let gs): gs.flatMap { g in g.playlistIDs.compactMap(title).map { USBContents.path(folder: g.name, playlist: $0) } }
+        }
+    }
+}
+
 /// What rekordbox has put on a stick.
 public struct USBContents: Sendable, Equatable {
     public struct Playlist: Sendable, Equatable {
@@ -44,6 +77,11 @@ public struct USBContents: Sendable, Equatable {
 
     /// Names of the (non-folder) playlists on the stick.
     public var playlistNames: Set<String> { Set(playlists.filter { !$0.isFolder }.map(\.name)) }
+    /// Playlists on the stick as "Folder › Playlist" (just the name when not in a folder).
+    public var playlistPaths: Set<String> {
+        Set(playlists.filter { !$0.isFolder }.map { p in p.parent.map { Self.path(folder: $0, playlist: p.name) } ?? p.name })
+    }
+    public static func path(folder: String, playlist: String) -> String { "\(folder) › \(playlist)" }
     public var hasRekordboxData: Bool { hasOneLibrary || hasLegacyLibrary }
 }
 
@@ -143,9 +181,12 @@ public enum USBManager {
 public enum PlainFolderExporter {
     public struct Item: Sendable {
         public var playlist: String
+        /// Gig folder this playlist sits in on the stick (nil = straight inside "Stickmate").
+        public var folder: String?
         public var files: [(source: URL, artist: String, title: String, bpm: Double?, key: String?, seconds: Double)]
-        public init(playlist: String, files: [(source: URL, artist: String, title: String, bpm: Double?, key: String?, seconds: Double)]) {
-            self.playlist = playlist; self.files = files
+        public init(playlist: String, folder: String? = nil,
+                    files: [(source: URL, artist: String, title: String, bpm: Double?, key: String?, seconds: Double)]) {
+            self.playlist = playlist; self.folder = folder; self.files = files
         }
     }
 
@@ -160,15 +201,23 @@ public enum PlainFolderExporter {
         let fm = FileManager.default
         let root = volume.url.appendingPathComponent(rootName, isDirectory: true)
         try fm.createDirectory(at: root, withIntermediateDirectories: true)
-        var wantedFolders = Set<String>()
+        var wantedFolders = Set<String>()                 // straight inside Stickmate/
+        var wantedInGig: [String: Set<String>] = [:]      // gig folder → playlist folders
         let total = items.reduce(0) { $0 + $1.files.count }
         var done = 0, copied = 0
         var xmlTracks: [(id: Int, path: String, artist: String, title: String, bpm: Double?, key: String?, seconds: Double)] = []
         var xmlPlaylists: [(name: String, ids: [Int])] = []
         for item in items {
             let folderName = LibraryPaths.safeFileName(item.playlist)
-            wantedFolders.insert(folderName)
-            let folder = root.appendingPathComponent(folderName, isDirectory: true)
+            var parent = root
+            if let gig = item.folder.map({ LibraryPaths.safeFileName($0) }) {
+                wantedFolders.insert(gig)
+                wantedInGig[gig, default: []].insert(folderName)
+                parent = root.appendingPathComponent(gig, isDirectory: true)
+            } else {
+                wantedFolders.insert(folderName)
+            }
+            let folder = parent.appendingPathComponent(folderName, isDirectory: true)
             try fm.createDirectory(at: folder, withIntermediateDirectories: true)
             var wantedFiles = Set<String>()
             var ids: [Int] = []
@@ -193,7 +242,14 @@ public enum PlainFolderExporter {
             for old in (try? fm.contentsOfDirectory(atPath: folder.path)) ?? [] where !wantedFiles.contains(old) && !old.hasPrefix(".") {
                 try? fm.removeItem(at: folder.appendingPathComponent(old))
             }
-            xmlPlaylists.append((item.playlist, ids))
+            xmlPlaylists.append((item.folder.map { USBContents.path(folder: $0, playlist: item.playlist) } ?? item.playlist, ids))
+        }
+        // Playlists you unticked from a gig folder.
+        for (gig, wanted) in wantedInGig {
+            let dir = root.appendingPathComponent(gig, isDirectory: true)
+            for old in (try? fm.contentsOfDirectory(atPath: dir.path)) ?? [] where !wanted.contains(old) && !old.hasPrefix(".") {
+                try? fm.removeItem(at: dir.appendingPathComponent(old))
+            }
         }
         // Playlists you unticked.
         for old in (try? fm.contentsOfDirectory(atPath: root.path)) ?? [] where !wantedFolders.contains(old) && old != "rekordbox.xml" && !old.hasPrefix(".") {

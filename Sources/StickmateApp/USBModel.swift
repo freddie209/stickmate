@@ -40,6 +40,7 @@ final class USBModel: ObservableObject {
     @AppStorage("usbTicks") private var ticksJSON = "{}"           // volume key → [playlist IDs]
     @AppStorage("usbModes") private var modesJSON = "{}"
     @AppStorage("usbPresets") private var presetsJSON = "{}"       // name → [playlist IDs]
+    @AppStorage("usbFolders") private var foldersJSON = "{}"       // volume key → [GigFolder] (optional)
 
     private init() {
         refreshVolumes()
@@ -92,6 +93,79 @@ final class USBModel: ObservableObject {
         if case .checked = step { step = .idle }
     }
 
+    // MARK: Gig folders (optional: a stick with none works as plain ticks)
+
+    func folders(_ v: USBVolume) -> [GigFolder] { decode(foldersJSON, [String: [GigFolder]].self)?[key(v)] ?? [] }
+
+    func usesFolders(_ v: USBVolume) -> Bool { !folders(v).isEmpty }
+
+    private func setFolders(_ f: [GigFolder], for v: USBVolume) {
+        var all = decode(foldersJSON, [String: [GigFolder]].self) ?? [:]
+        all[key(v)] = f.isEmpty ? nil : f
+        foldersJSON = encode(all)
+        // Keep the plain ticks equal to everything on the stick (sizes, "ticked" counts).
+        if !f.isEmpty { setTicks(Array(Set(f.flatMap(\.playlistIDs))), for: v) } else { objectWillChange.send() }
+        if case .checked = step { step = .idle }
+    }
+
+    /// Is this name free on this stick (ignoring the folder being renamed)?
+    func folderNameFree(_ name: String, on v: USBVolume, except id: String? = nil) -> Bool {
+        let n = name.trimmingCharacters(in: .whitespaces).lowercased()
+        return !n.isEmpty && !folders(v).contains { $0.id != id && $0.name.lowercased() == n }
+    }
+
+    /// Makes a folder. The first one takes the playlists already ticked, so nothing is lost.
+    @discardableResult
+    func addFolder(_ name: String, on v: USBVolume) -> GigFolder {
+        var f = folders(v)
+        let new = GigFolder(name: name.trimmingCharacters(in: .whitespaces), playlistIDs: f.isEmpty ? orderedTicks(v) : [])
+        f.append(new)
+        setFolders(f, for: v)
+        return new
+    }
+
+    func renameFolder(_ id: String, to name: String, on v: USBVolume) {
+        setFolders(folders(v).map { g in var g = g; if g.id == id { g.name = name.trimmingCharacters(in: .whitespaces) }; return g }, for: v)
+    }
+
+    /// Deletes a folder. Deleting the last one goes back to plain ticks (keeping its playlists ticked).
+    func deleteFolder(_ id: String, on v: USBVolume) {
+        let f = folders(v)
+        let rest = f.filter { $0.id != id }
+        if rest.isEmpty, let last = f.first(where: { $0.id == id }) { setTicks(last.playlistIDs, for: v) }
+        setFolders(rest, for: v)
+    }
+
+    func moveFolder(_ id: String, by offset: Int, on v: USBVolume) {
+        var f = folders(v)
+        guard let i = f.firstIndex(where: { $0.id == id }), f.indices.contains(i + offset) else { return }
+        f.swapAt(i, i + offset)
+        setFolders(f, for: v)
+    }
+
+    func isTicked(_ playlistID: String, in folderID: String, on v: USBVolume) -> Bool {
+        folders(v).first { $0.id == folderID }?.playlistIDs.contains(playlistID) ?? false
+    }
+
+    func toggle(_ playlistID: String, in folderID: String, on v: USBVolume) {
+        let order = AppModel.shared.syncedPlaylists.map(\.id)
+        setFolders(folders(v).map { g in
+            guard g.id == folderID else { return g }
+            var g = g
+            if g.playlistIDs.contains(playlistID) { g.playlistIDs.removeAll { $0 == playlistID } }
+            else { g.playlistIDs = order.filter { $0 == playlistID || g.playlistIDs.contains($0) } }
+            return g
+        }, for: v)
+    }
+
+    /// What goes on this stick, with gig folders if it has any.
+    func layout(_ v: USBVolume) -> USBLayout {
+        let order = AppModel.shared.syncedPlaylists.map(\.id)
+        let f = folders(v)
+        if f.isEmpty { return .flat(orderedTicks(v)) }
+        return .folders(f.map { g in var g = g; g.playlistIDs = order.filter(g.playlistIDs.contains); return g })
+    }
+
     func mode(_ v: USBVolume) -> Mode {
         if let m = Mode(rawValue: decode(modesJSON, [String: String].self)?[key(v)] ?? "") { return m }
         // Default from the setup wizard's "Which decks?" answer.
@@ -107,16 +181,23 @@ final class USBModel: ObservableObject {
 
     var presets: [String: [String]] { decode(presetsJSON, [String: [String]].self) ?? [:] }
 
-    func savePreset(_ name: String, from v: USBVolume) {
+    /// Saves the ticks (or, with gig folders, the playlists in `folderID`) as a preset.
+    func savePreset(_ name: String, from v: USBVolume, folder folderID: String? = nil) {
         var p = presets
-        p[name] = orderedTicks(v)
+        p[name] = folderID.flatMap { id in folders(v).first { $0.id == id }?.playlistIDs } ?? orderedTicks(v)
         presetsJSON = encode(p)
         objectWillChange.send()
     }
 
-    func applyPreset(_ name: String, to v: USBVolume) {
+    /// Ticks a preset's playlists (in `folderID` when the stick has gig folders).
+    func applyPreset(_ name: String, to v: USBVolume, folder folderID: String? = nil) {
         guard let ids = presets[name] else { return }
-        setTicks(ids, for: v)
+        if let folderID, usesFolders(v) {
+            let synced = Set(AppModel.shared.syncedPlaylists.map(\.id))
+            setFolders(folders(v).map { g in var g = g; if g.id == folderID { g.playlistIDs = ids.filter(synced.contains) }; return g }, for: v)
+        } else {
+            setTicks(ids, for: v)
+        }
     }
 
     func deletePreset(_ name: String) {
@@ -144,8 +225,16 @@ final class USBModel: ObservableObject {
     func bytesNeeded(_ v: USBVolume) -> Int64 { USBManager.bytesNeeded(trackFiles: files(for: orderedTicks(v))) }
 
     func plan(_ v: USBVolume) -> USBPlan {
-        let names = orderedTicks(v).compactMap { id in AppModel.shared.playlists.first { $0.id == id }?.title }
-        return USBPlan(ticked: names, onStick: contents[v.id]?.playlistNames ?? [])
+        let names = layout(v).displayNames { id in AppModel.shared.playlists.first { $0.id == id }?.title }
+        let c = contents[v.id]
+        return USBPlan(ticked: names, onStick: (usesFolders(v) ? c?.playlistPaths : c?.playlistNames) ?? [])
+    }
+
+    /// Is this playlist on the stick already (in this gig folder, when there are folders)?
+    func isOnStick(_ p: PlaylistRecord, folder: GigFolder?, on v: USBVolume) -> Bool {
+        guard let c = contents[v.id] else { return false }
+        if let folder { return c.playlistPaths.contains(USBContents.path(folder: folder.name, playlist: p.title)) }
+        return c.playlistNames.contains(p.title)
     }
 
     // MARK: Update USB
@@ -169,7 +258,7 @@ final class USBModel: ObservableObject {
         step = .working("Setting up the USB folder in rekordbox…")
         let app = AppModel.shared
         let outcome = await RekordboxUpdater(store: app.store, musicDirectory: app.settings.musicDirectory)
-            .update(rekordboxRunning: false, force: true, usbTicked: orderedTicks(v))
+            .update(rekordboxRunning: false, force: true, usb: layout(v))
         if case .failed(let why) = outcome { step = .failed(why); return }
         let p = plan(v)
         if p.needsClear, contents[v.id]?.hasRekordboxData == true {
@@ -200,24 +289,33 @@ final class USBModel: ObservableObject {
         await read(v)
         let p = plan(v)
         if !p.toAdd.isEmpty {
-            step = .checked(ok: false, message: "Not on the stick yet: \(p.toAdd.joined(separator: ", ")). Export the Stickmate → USB folder in rekordbox, then check again.")
+            step = .checked(ok: false, message: usesFolders(v)
+                ? "Not on the stick yet: \(p.toAdd.joined(separator: ", ")). In rekordbox, drag each folder from Stickmate → USB onto the stick, then check again."
+                : "Not on the stick yet: \(p.toAdd.joined(separator: ", ")). Export the Stickmate → USB folder in rekordbox, then check again.")
         } else if !p.leftovers.isEmpty {
             step = .checked(ok: false, message: "Also on the stick (not ticked): \(p.leftovers.joined(separator: ", ")). Click Update USB again to clear them.")
         } else {
-            step = .checked(ok: true, message: "The stick has exactly your \(p.alreadyThere.count) ticked playlist\(p.alreadyThere.count == 1 ? "" : "s"). Ready for the decks.")
+            let n = p.alreadyThere.count, folders = folders(v).count
+            step = .checked(ok: true, message: folders > 0
+                ? "The stick has your \(folders) folder\(folders == 1 ? "" : "s") with all \(n) playlist\(n == 1 ? "" : "s"). Ready for the decks."
+                : "The stick has exactly your \(n) ticked playlist\(n == 1 ? "" : "s"). Ready for the decks.")
         }
     }
 
     func updateFolders(_ v: USBVolume) async {
         step = .working("Copying to the stick…")
         let app = AppModel.shared
-        let items: [PlainFolderExporter.Item] = orderedTicks(v).compactMap { id in
-            guard let p = app.playlists.first(where: { $0.id == id }) else { return nil }
-            let tracks = ((try? app.store.tracks(in: id)) ?? []).compactMap { t -> (URL, String, String, Double?, String?, Double)? in
+        let entries: [(folder: String?, id: String)] = switch layout(v) {
+        case .flat(let ids): ids.map { (nil, $0) }
+        case .folders(let gs): gs.flatMap { g in g.playlistIDs.map { (g.name, $0) } }
+        }
+        let items: [PlainFolderExporter.Item] = entries.compactMap { e in
+            guard let p = app.playlists.first(where: { $0.id == e.id }) else { return nil }
+            let tracks = ((try? app.store.tracks(in: e.id)) ?? []).compactMap { t -> (URL, String, String, Double?, String?, Double)? in
                 guard let f = t.file else { return nil }
                 return (app.settings.musicDirectory.appendingPathComponent(f), t.artist, t.title, t.bpm, t.key?.musicalName, t.durationSeconds)
             }
-            return .init(playlist: p.title, files: tracks)
+            return .init(playlist: p.title, folder: e.folder, files: tracks)
         }
         do {
             let copied = try await Task.detached {
@@ -226,7 +324,7 @@ final class USBModel: ObservableObject {
                 }
             }.value
             progress = nil
-            step = .checked(ok: true, message: "Done — \(items.count) playlist folder\(items.count == 1 ? "" : "s") in “Stickmate” on the stick (\(copied) file\(copied == 1 ? "" : "s") copied). A rekordbox.xml file is there too.")
+            step = .checked(ok: true, message: "Done — \(items.count) playlist\(items.count == 1 ? "" : "s") in “Stickmate” on the stick (\(copied) file\(copied == 1 ? "" : "s") copied). A rekordbox.xml file is there too.")
         } catch {
             progress = nil
             step = .failed("Copying failed: \(error.localizedDescription)")
