@@ -96,14 +96,16 @@ public struct TrackProcessor: Sendable {
         let work = settings.workDirectory.appendingPathComponent("sc\(info.id)", isDirectory: true)
 
         guard let format = FormatChooser.choose(info.formats) else {
-            if info.previewOnly {
+            if info.drmProtected {
+                // Checked first: with Go+, a label-locked track still offers its 30 s clip, and
+                // "Go+ needed" would be wrong — Go+ can't unlock it either.
+                track.status = .unavailable(TrackStatus.drmMessage)
+            } else if info.previewOnly {
                 // SoundCloud reports the preview's 30 s as the track length, so the length check
                 // can't catch this — we refuse preview formats up front instead.
                 track.status = .previewOnly
             } else if let gate = info.externalDownloadURL {
                 track.status = .externalDownload(gate)
-            } else if info.drmProtected {
-                track.status = .unavailable(TrackStatus.drmMessage)
             } else {
                 track.status = .unavailable("SoundCloud offers no playable version of this track for your account.")
             }
