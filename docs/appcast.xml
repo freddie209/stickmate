@@ -47,5 +47,14 @@
       <description><![CDATA[<p>Shows roughly how long downloads have left. Asks you to reconnect if SoundCloud stops accepting your sign-in. Label-locked (DRM) tracks now say Protected instead of “Go+ needed”. Fix: the Mac's own disk (Macintosh HD) no longer shows as a USB stick.</p>]]></description>
       <enclosure url="https://github.com/freddie209/stickmate/releases/download/v0.1.4/Stickmate-0.1.4.dmg" sparkle:edSignature="59v4bbAp+PMggOQYHKaFsSajuEffhAkZYh1TQJSalactfkAgI20jUEhd/lkZS55rabLAiYpAwcpDN8/1Z1khAA==" length="52945560" type="application/octet-stream"/>
     </item>
+    <item>
+      <title>Stickmate 0.1.5</title>
+      <pubDate>Thu, 03 Dec 2026 23:17:05 +0000</pubDate>
+      <sparkle:version>38</sparkle:version>
+      <sparkle:shortVersionString>0.1.5</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[<p>Long DJ sets now download properly (a broken half-finished download is started again). Review Matches shows which playlist each song is in, and a Wrong button skips a song that isn't right. A bar across the window while syncing shows the playlist, progress and time left.</p>]]></description>
+      <enclosure url="https://github.com/freddie209/stickmate/releases/download/v0.1.5/Stickmate-0.1.5.dmg" sparkle:edSignature="zMREkzmxEollZ+R8LqMuP5cM8ThXf4tfomiGz7QYJer6zHKlVlxyeSnk/1BSwhK/3QUrzxsCsDCk8Zb1vzDrAg==" length="53003254" type="application/octet-stream"/>
+    </item>
   </channel>
 </rss>
