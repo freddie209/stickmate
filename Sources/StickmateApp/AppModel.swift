@@ -75,6 +75,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var eta = DownloadETA()
     /// New tracks still to download in the playlists after the current one ("Sync All").
     @Published private(set) var waitingLater = 0
+    /// Which playlist "Sync All" is on: (3, 10) = the 3rd of 10.
+    @Published private(set) var syncPosition: (index: Int, count: Int)?
     var lastSync: Date? { lastAutoSyncStamp > 0 ? Date(timeIntervalSince1970: lastAutoSyncStamp) : nil }
     var nextSync: Date? {
         guard syncIntervalHours > 0 else { return nil }
@@ -153,6 +155,7 @@ final class AppModel: ObservableObject {
         for (i, id) in ids.enumerated() {
             guard let p = playlists.first(where: { $0.id == id }), p.isSynced else { continue }
             currentSyncTitle = p.title
+            syncPosition = (i + 1, ids.count)
             syncQueue = Array(ids.dropFirst(i + 1))
             countWaitingLater(current: id)
             await sync(p.id)
@@ -160,6 +163,7 @@ final class AppModel: ObservableObject {
         }
         syncQueue = []
         waitingLater = 0
+        syncPosition = nil
         currentSyncTitle = nil
         _ = try? await engine.purgeRemovedBin()
         reload()
@@ -221,6 +225,19 @@ final class AppModel: ObservableObject {
             if review.isEmpty, selection == .review { selection = .needsAttention }
             scheduleRekordboxUpdate()
         }
+    }
+
+    /// "None of these is right": clear the matches; it stays locked and isn't looked for again.
+    func rejectMatches(for t: TrackRecord) {
+        stopPreview()
+        try? store.rejectMatches(for: t.id)
+        reload()
+        if review.isEmpty, selection == .review { selection = .needsAttention }
+    }
+
+    /// "Brum - Christmas, GROOVE"
+    func playlistNames(for t: TrackRecord) -> String {
+        ((try? store.playlistTitles(containing: t.id)) ?? []).joined(separator: ", ")
     }
 
     func use(_ match: MatchRecord, for t: TrackRecord) {

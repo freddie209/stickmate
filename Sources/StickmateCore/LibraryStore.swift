@@ -391,6 +391,29 @@ public final class LibraryStore: Sendable {
         try db.write { try $0.execute(sql: "DELETE FROM altMatch WHERE trackID = ?", arguments: [trackID]) }
     }
 
+    /// You listened and none of the copies is right: forget them, and don't look again by itself
+    /// ("Find…" still works if you change your mind). The track stays in its playlists, locked.
+    public func rejectMatches(for trackID: String) throws {
+        try db.write { db in
+            try db.execute(sql: "DELETE FROM altMatch WHERE trackID = ?", arguments: [trackID])
+            try db.execute(sql: "INSERT OR REPLACE INTO matchSearch (trackID, searchedAt) VALUES (?, ?)",
+                           arguments: [trackID, Self.neverSearchAgain])
+        }
+    }
+
+    /// A "last searched" date far ahead, so the weekly background search always skips the track.
+    static let neverSearchAgain = Date(timeIntervalSince1970: 32_503_680_000)     // year 3000
+
+    /// Names of the synced playlists a track is in, in sidebar order.
+    public func playlistTitles(containing trackID: String) throws -> [String] {
+        try db.read {
+            try String.fetchAll($0, sql: """
+                SELECT p.title FROM playlist p JOIN playlistEntry e ON e.playlistID = p.id
+                WHERE e.trackID = ? AND p.isSynced ORDER BY p.sortIndex, p.title
+                """, arguments: [trackID])
+        }
+    }
+
     /// When this track was last searched for, if ever.
     public func lastSearched(_ trackID: String) throws -> Date? {
         try db.read { try Date.fetchOne($0, sql: "SELECT searchedAt FROM matchSearch WHERE trackID = ?", arguments: [trackID]) }

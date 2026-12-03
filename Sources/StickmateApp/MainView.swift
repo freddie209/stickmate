@@ -20,6 +20,9 @@ struct MainView: View {
                     }
                     .padding(10).background(.orange.opacity(0.12))
                 }
+                if !model.syncing.isEmpty {
+                    SyncStatusBar()
+                }
                 if let banner = model.banner {
                     BannerView(text: banner) { model.banner = nil }
                 }
@@ -87,9 +90,6 @@ struct MainView: View {
         var s = "\(n) track\(n == 1 ? "" : "s")"
         if case .playlist(let id) = model.selection, let p = model.progress[id] {
             s += " · downloading \(p.done) of \(p.total)"
-        }
-        if let left = model.timeLeftText {
-            s += " · \(left.prefix(1).lowercased() + left.dropFirst())"
         }
         return s
     }
@@ -275,6 +275,50 @@ struct Sidebar: View {
             Spacer()
             Text("\(count)").foregroundStyle(.secondary).monospacedDigit()
         }
+    }
+}
+
+/// While syncing: which playlist, how far, and roughly how long is left.
+struct SyncStatusBar: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        let ids = model.syncing
+        let names = model.playlists.filter { ids.contains($0.id) }.map(\.title)
+        let title = model.currentSyncTitle ?? names.first ?? "your playlists"
+        let parts = model.progress.filter { ids.contains($0.key) }.values
+        let done = parts.reduce(0) { $0 + $1.done }, total = parts.reduce(0) { $0 + $1.total }
+        HStack(spacing: 12) {
+            ProgressView().controlSize(.small)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text("Syncing “\(title)”").fontWeight(.medium).lineLimit(1)
+                    if let pos = model.syncPosition, pos.count > 1 {
+                        Text("· playlist \(pos.index) of \(pos.count)").foregroundStyle(.secondary)
+                    }
+                }
+                if total > 0 {
+                    ProgressView(value: Double(done), total: Double(total)).frame(maxWidth: 320)
+                }
+                Text(detail(done: done, total: total)).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            if let left = model.timeLeftText {
+                Label(left, systemImage: "clock").font(.callout.weight(.medium)).monospacedDigit()
+            }
+        }
+        .font(.callout)
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .background(.blue.opacity(0.08))
+    }
+
+    private func detail(done: Int, total: Int) -> String {
+        guard total > 0 else { return "Checking SoundCloud for new tracks…" }
+        var s = "\(done) of \(total) new tracks in this playlist"
+        let later = model.waitingLater
+        if later > 0 { s += " · \(later) more in the playlists after it" }
+        if model.timeLeftText == nil { s += " · working out time left…" }
+        return s
     }
 }
 

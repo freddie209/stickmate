@@ -11,7 +11,7 @@ struct ReviewView: View {
             HStack(alignment: .center, spacing: 14) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("SoundCloud won't provide these tracks, so Stickmate found the same mix elsewhere.")
-                    Text("Strong = same mix, same length. Listen with ▶︎ if you like. Approved copies are marked “From YouTube”, so you know to buy them later.")
+                    Text("Strong = same mix, same length. Listen with ▶︎ if you like, then Use This — or Wrong if it isn't the right song. Approved copies are marked “From YouTube”, so you know to buy them later.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -43,7 +43,15 @@ struct ReviewRow: View {
         HStack(alignment: .center, spacing: 12) {
             Artwork(id: track.id).frame(width: 36, height: 36)
             VStack(alignment: .leading, spacing: 3) {
-                Text("\(track.artist) – \(track.title)").font(.body.weight(.medium)).lineLimit(1)
+                HStack(spacing: 6) {
+                    Text("\(track.artist) – \(track.title)").font(.body.weight(.medium)).lineLimit(1)
+                    let from = model.playlistNames(for: track)
+                    if !from.isEmpty {
+                        Label(from, systemImage: "music.note.list")
+                            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            .help("In your playlist\(from.contains(",") ? "s" : ""): \(from)")
+                    }
+                }
                 HStack(spacing: 6) {
                     Image(systemName: match.strong ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
                         .foregroundStyle(match.strong ? .green : .orange)
@@ -71,6 +79,9 @@ struct ReviewRow: View {
             if others > 0 {
                 Button("Others…") { model.findElsewhereFor = track }.help("See the other matches")
             }
+            Button("Wrong") { model.rejectMatches(for: track) }
+                .help("None of these is right: don't download it. It stays locked in your playlist and Stickmate won't look for it again (Find… still works).")
+                .disabled(model.working.contains(track.id))
             if model.working.contains(track.id) {
                 HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Saving…").font(.caption).foregroundStyle(.secondary) }
                     .frame(width: 90)

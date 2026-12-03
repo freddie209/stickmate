@@ -31,6 +31,34 @@ public struct SoundCloudClient: Sendable {
     /// Resumes partial downloads left in `folder` from a previous attempt.
     public func download(track: SoundCloudTrack, format: SoundCloudFormat, into folder: URL) async throws -> URL {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        // A stream sent in pieces (HLS — most SoundCloud streams, and every long DJ set) can't be
+        // resumed: yt-dlp would add the pieces again onto the half-finished file and break it.
+        // So those always start clean; a plain file download still resumes.
+        if format.isStreamedInPieces { Self.removeLeftovers(of: track.id, in: folder) }
+        do {
+            return try await downloadOnce(track: track, format: format, into: folder)
+        } catch let e as StickmateError where Self.isBrokenLeftover(e) {
+            // The half-finished file from an earlier try was broken: throw it away and start again, once.
+            Self.removeLeftovers(of: track.id, in: folder)
+            return try await downloadOnce(track: track, format: format, into: folder)
+        }
+    }
+
+    static func removeLeftovers(of id: String, in folder: URL) {
+        let fm = FileManager.default
+        for f in (try? fm.contentsOfDirectory(atPath: folder.path)) ?? [] where f.hasPrefix("sc\(id).") {
+            try? fm.removeItem(at: folder.appendingPathComponent(f))
+        }
+    }
+
+    /// yt-dlp/ffmpeg couldn't read the downloaded file — typically a broken half-finished download.
+    static func isBrokenLeftover(_ e: StickmateError) -> Bool {
+        guard case .processFailed(_, _, let message) = e else { return false }
+        let m = message.lowercased()
+        return m.contains("invalid data found when processing input") || (m.contains("postprocessing") && m.contains("error opening input"))
+    }
+
+    private func downloadOnce(track: SoundCloudTrack, format: SoundCloudFormat, into folder: URL) async throws -> URL {
         let template = folder.appendingPathComponent("sc\(track.id).%(ext)s").path
         let out = try await ytdlp([
             "--no-playlist", "-f", format.formatID,

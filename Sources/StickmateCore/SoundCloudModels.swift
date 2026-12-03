@@ -21,6 +21,11 @@ public struct SoundCloudFormat: Codable, Hashable, Sendable {
     /// yt-dlp's preference; SoundCloud previews get -10.
     public var preference: Int? = nil
 
+    /// Sent in pieces (HLS), so a half-finished download can't be resumed.
+    public var isStreamedInPieces: Bool {
+        (proto ?? "").lowercased().contains("m3u8") || formatID.lowercased().hasPrefix("hls")
+    }
+
     /// A 30-second Go+ preview clip. Never saved.
     public var isPreview: Bool { formatID.lowercased().contains("preview") || (preference ?? 0) <= -10 }
 
