@@ -71,7 +71,7 @@ struct USBTests {
         try fm.createDirectory(at: stick.appendingPathComponent("PIONEER/rekordbox"), withIntermediateDirectories: true)
         try fm.createDirectory(at: stick.appendingPathComponent("Contents/Artist"), withIntermediateDirectories: true)
         try fm.createDirectory(at: stick.appendingPathComponent("Photos"), withIntermediateDirectories: true)
-        try USBManager.clearRekordboxData(on: USBVolume(url: stick, name: "S", format: "exfat", capacityBytes: 0, freeBytes: 0))
+        try USBManager.removeRekordboxFolders(in: stick)
         #expect(!fm.fileExists(atPath: stick.appendingPathComponent("PIONEER").path))
         #expect(!fm.fileExists(atPath: stick.appendingPathComponent("Contents").path))
         #expect(fm.fileExists(atPath: stick.appendingPathComponent("Photos").path))
@@ -83,7 +83,7 @@ struct USBTests {
         defer { try? fm.removeItem(at: stick) }
         // A "Contents" folder on a stick without a rekordbox library isn't rekordbox's — leave it.
         try fm.createDirectory(at: stick.appendingPathComponent("Contents"), withIntermediateDirectories: true)
-        try USBManager.clearRekordboxData(on: USBVolume(url: stick, name: "S", format: "exfat", capacityBytes: 0, freeBytes: 0))
+        try USBManager.removeRekordboxFolders(in: stick)
         #expect(fm.fileExists(atPath: stick.appendingPathComponent("Contents").path))
     }
 }

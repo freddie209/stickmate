@@ -19,7 +19,7 @@ let package = Package(
     ],
     targets: [
         // Pure logic + SoundCloud + downloading + tagging. No UI.
-        .target(name: "StickmateCore", dependencies: ["StickmateAnalysis", .product(name: "GRDB", package: "GRDB.swift")], swiftSettings: [.unsafeFlags(["-enable-testing"])]),
+        .target(name: "StickmateCore", dependencies: ["StickmateAnalysis", .product(name: "GRDB", package: "GRDB.swift")], swiftSettings: [.unsafeFlags(["-enable-testing"])], linkerSettings: [.linkedFramework("DiskArbitration")]),
 
         // BPM (qm-dsp) + key (libkeyfinder) behind a tiny C interface.
         .target(

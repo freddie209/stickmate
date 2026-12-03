@@ -1,5 +1,23 @@
 import AppKit
+import DiskArbitration
 import Foundation
+
+/// Which physical disk a volume is on, from Disk Arbitration.
+struct DiskInfo {
+    var wholeDisk: String?          // e.g. "disk3" (APFS volumes share their container's disk)
+    var isInternal: Bool?
+
+    init(_ url: URL) {
+        guard let session = DASessionCreate(kCFAllocatorDefault),
+              let disk = DADiskCreateFromVolumePath(kCFAllocatorDefault, session, url as CFURL) else { return }
+        if let d = DADiskCopyDescription(disk) as? [CFString: Any] {
+            isInternal = d[kDADiskDescriptionDeviceInternalKey] as? Bool
+        }
+        if let whole = DADiskCopyWholeDisk(disk), let name = DADiskGetBSDName(whole) {
+            wholeDisk = String(cString: name)
+        }
+    }
+}
 
 /// A USB stick (or SD card) plugged into the Mac.
 public struct USBVolume: Identifiable, Hashable, Sendable {
@@ -105,21 +123,76 @@ public struct USBPlan: Equatable, Sendable {
 }
 
 public enum USBManager {
-    /// Removable volumes currently mounted (USB sticks, SD cards).
+    /// What macOS says about a mounted volume — everything needed to decide if it's a stick.
+    public struct VolumeFacts: Sendable, Equatable {
+        public var path: String
+        /// The path with links followed ("/Volumes/Macintosh HD" is a link to "/").
+        public var resolvedPath: String
+        public var isRootFileSystem: Bool?
+        public var isInternal: Bool?
+        public var isRemovable: Bool?
+        public var isEjectable: Bool?
+        public var typeName: String
+        /// The physical disk it's on is the one the Mac starts from.
+        public var onStartupDisk: Bool
+        /// The physical disk is inside the Mac (Disk Arbitration).
+        public var deviceIsInternal: Bool?
+        public init(path: String, resolvedPath: String, isRootFileSystem: Bool?, isInternal: Bool?, isRemovable: Bool?,
+                    isEjectable: Bool?, typeName: String, onStartupDisk: Bool, deviceIsInternal: Bool?) {
+            self.path = path; self.resolvedPath = resolvedPath; self.isRootFileSystem = isRootFileSystem; self.isInternal = isInternal
+            self.isRemovable = isRemovable; self.isEjectable = isEjectable; self.typeName = typeName
+            self.onStartupDisk = onStartupDisk; self.deviceIsInternal = deviceIsInternal
+        }
+    }
+
+    /// Is this a USB stick / SD card Stickmate may show (and so offer to clear or format)?
+    /// Anything that is, or might be, part of the Mac's own disk is never a stick.
+    public static func isStick(_ f: VolumeFacts) -> Bool {
+        guard f.path.hasPrefix("/Volumes/"), f.resolvedPath.hasPrefix("/Volumes/") else { return false }
+        guard f.isRootFileSystem != true, !f.onStartupDisk else { return false }
+        guard f.isInternal == false, f.deviceIsInternal != true else { return false }
+        guard f.isRemovable == true || f.isEjectable == true else { return false }
+        // Skip Stickmate's own disk image (an opened .dmg is "ejectable" too).
+        if f.typeName.lowercased() == "hfs", f.path.hasPrefix("/Volumes/Stickmate") { return false }
+        return true
+    }
+
+    static let volumeKeys: [URLResourceKey] = [.volumeIsRemovableKey, .volumeIsEjectableKey, .volumeIsInternalKey, .volumeIsRootFileSystemKey,
+                                               .volumeLocalizedNameKey, .volumeTotalCapacityKey, .volumeAvailableCapacityKey,
+                                               .volumeTypeNameKey, .volumeUUIDStringKey]
+
+    /// Reads what macOS says about the volume at `url`.
+    public static func facts(for url: URL) -> VolumeFacts? {
+        guard let v = try? url.resourceValues(forKeys: Set(volumeKeys)) else { return nil }
+        let disk = DiskInfo(url)
+        let startup = DiskInfo(URL(fileURLWithPath: "/"))
+        let onStartup = disk.wholeDisk != nil && disk.wholeDisk == startup.wholeDisk
+        return VolumeFacts(path: url.path, resolvedPath: url.resolvingSymlinksInPath().path, isRootFileSystem: v.volumeIsRootFileSystem,
+                           isInternal: v.volumeIsInternal, isRemovable: v.volumeIsRemovable, isEjectable: v.volumeIsEjectable,
+                           typeName: v.volumeTypeName ?? "", onStartupDisk: onStartup, deviceIsInternal: disk.isInternal)
+    }
+
+    /// USB sticks and SD cards currently plugged in. Never the Mac's own disk.
     public static func removableVolumes() -> [USBVolume] {
-        let keys: [URLResourceKey] = [.volumeIsRemovableKey, .volumeIsEjectableKey, .volumeIsInternalKey, .volumeLocalizedNameKey,
-                                      .volumeTotalCapacityKey, .volumeAvailableCapacityKey, .volumeTypeNameKey, .volumeUUIDStringKey]
-        let urls = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: keys, options: [.skipHiddenVolumes]) ?? []
+        let urls = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: volumeKeys, options: [.skipHiddenVolumes]) ?? []
         return urls.compactMap { url in
-            guard let v = try? url.resourceValues(forKeys: Set(keys)) else { return nil }
-            let removable = (v.volumeIsRemovable ?? false) || (v.volumeIsEjectable ?? false)
-            guard removable, v.volumeIsInternal != true, url.path.hasPrefix("/Volumes/") else { return nil }
-            // Skip disk images (e.g. an opened .dmg) — they're "ejectable" too.
-            if (v.volumeTypeName ?? "").lowercased() == "hfs", url.path.contains("/Volumes/Stickmate") { return nil }
+            guard let f = facts(for: url), isStick(f), let v = try? url.resourceValues(forKeys: Set(volumeKeys)) else { return nil }
             return USBVolume(url: url, name: v.volumeLocalizedName ?? url.lastPathComponent, format: v.volumeTypeName ?? "?",
                              capacityBytes: Int64(v.volumeTotalCapacity ?? 0), freeBytes: Int64(v.volumeAvailableCapacity ?? 0),
                              uuid: v.volumeUUIDString)
         }
+    }
+
+    public struct NotAStickError: LocalizedError {
+        public var name: String
+        public var errorDescription: String? {
+            "Stickmate stopped: “\(name)” isn't a USB stick (it looks like part of this Mac's own disk), so nothing was changed."
+        }
+    }
+
+    /// Checks again, just before changing anything, that the volume really is a plugged-in stick.
+    public static func requireStick(_ volume: USBVolume) throws {
+        guard let f = facts(for: volume.url), isStick(f) else { throw NotAStickError(name: volume.name) }
     }
 
     /// Reads which playlists rekordbox has on the stick. Never writes to the stick.
@@ -148,10 +221,15 @@ public enum USBManager {
     /// Removes rekordbox's export from the stick (so the next export holds exactly your ticks).
     /// Only rekordbox's own folders — every other file on the stick is left alone.
     public static func clearRekordboxData(on volume: USBVolume) throws {
+        try requireStick(volume)
+        try removeRekordboxFolders(in: volume.url)
+    }
+
+    static func removeRekordboxFolders(in root: URL) throws {
         let fm = FileManager.default
-        guard fm.fileExists(atPath: volume.url.appendingPathComponent("PIONEER/rekordbox").path) else { return }
+        guard fm.fileExists(atPath: root.appendingPathComponent("PIONEER/rekordbox").path) else { return }
         for name in rekordboxFolders {
-            let u = volume.url.appendingPathComponent(name)
+            let u = root.appendingPathComponent(name)
             if fm.fileExists(atPath: u.path) { try fm.removeItem(at: u) }
         }
     }
@@ -162,6 +240,7 @@ public enum USBManager {
 
     /// Erases the stick as exFAT (the format the OPUS-QUAD reads best). Everything on it is lost.
     public static func formatExFAT(_ volume: USBVolume, newName: String) async throws {
+        try requireStick(volume)
         let name = LibraryPaths.safeFileName(newName, maxLength: 11).uppercased()
         try await ProcessRunner.run(URL(fileURLWithPath: "/usr/sbin/diskutil"), ["eraseVolume", "ExFAT", name, volume.url.path])
     }
