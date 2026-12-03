@@ -38,5 +38,14 @@
       <description><![CDATA[<p>Your own music folder: choose a folder of music that isn't on SoundCloud and Stickmate shows it as playlists (one per folder inside it), following what you add or remove in Finder.</p>]]></description>
       <enclosure url="https://github.com/freddie209/stickmate/releases/download/v0.1.3/Stickmate-0.1.3.dmg" sparkle:edSignature="ZrlRIN4KDCGCvYCJGHC1cqT7UvlUPLvDMgmI4yTJHlTIz3YXKsq21bluJIUw4pK9jJbZt3xoJqTwYuX+BniSCw==" length="52918439" type="application/octet-stream"/>
     </item>
+    <item>
+      <title>Stickmate 0.1.4</title>
+      <pubDate>Thu, 03 Dec 2026 22:45:30 +0000</pubDate>
+      <sparkle:version>36</sparkle:version>
+      <sparkle:shortVersionString>0.1.4</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[<p>Shows roughly how long downloads have left. Asks you to reconnect if SoundCloud stops accepting your sign-in. Label-locked (DRM) tracks now say Protected instead of “Go+ needed”. Fix: the Mac's own disk (Macintosh HD) no longer shows as a USB stick.</p>]]></description>
+      <enclosure url="https://github.com/freddie209/stickmate/releases/download/v0.1.4/Stickmate-0.1.4.dmg" sparkle:edSignature="59v4bbAp+PMggOQYHKaFsSajuEffhAkZYh1TQJSalactfkAgI20jUEhd/lkZS55rabLAiYpAwcpDN8/1Z1khAA==" length="52945560" type="application/octet-stream"/>
+    </item>
   </channel>
 </rss>
