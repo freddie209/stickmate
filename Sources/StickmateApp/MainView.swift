@@ -183,6 +183,8 @@ struct Sidebar: View {
                     }
                     .tag(SidebarItem.playlist(p.id))
                     .contextMenu {
+                        Button("Download This First") { model.moveToTop(p.id) }
+                            .help("Moves it to the top: Sync goes through playlists from top to bottom")
                         Button("Sync Now") { Task { await model.sync(p.id) } }
                         Button("Try Locked Tracks Again") { Task { await model.sync(p.id, retryLocked: true) } }
                         Button("Open on SoundCloud") { model.open(p.url) }
@@ -191,6 +193,8 @@ struct Sidebar: View {
                         Button("Stop Syncing…") { confirmUntick = p }
                     }
                 }
+                // Drag to set the order Sync downloads them in (not while searching the list).
+                .onMove(perform: playlistQuery.isEmpty ? { model.movePlaylists(from: $0, to: $1) } : nil)
             }
             onThisMac
         }

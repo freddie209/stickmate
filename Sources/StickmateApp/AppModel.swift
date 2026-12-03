@@ -150,14 +150,16 @@ final class AppModel: ObservableObject {
         guard syncing.isEmpty else { return }
         lastAutoSyncStamp = Date().timeIntervalSince1970
         if myMusicFolderURL != nil { await engine.refreshMyMusicFolder() }
-        let ids = syncedPlaylists.filter(\.isFromSoundCloud).map(\.id)
-        syncQueue = ids
-        for (i, id) in ids.enumerated() {
-            guard let p = playlists.first(where: { $0.id == id }), p.isSynced else { continue }
+        // Top to bottom in the sidebar. The order is read again before each playlist, so dragging
+        // playlists around (or "Download This First") during a sync changes what comes next.
+        var done: Set<String> = []
+        func remaining() -> [PlaylistRecord] { syncedPlaylists.filter { $0.isFromSoundCloud && !done.contains($0.id) } }
+        while let p = remaining().first {
+            done.insert(p.id)
             currentSyncTitle = p.title
-            syncPosition = (i + 1, ids.count)
-            syncQueue = Array(ids.dropFirst(i + 1))
-            countWaitingLater(current: id)
+            syncPosition = (done.count, done.count + remaining().count)
+            syncQueue = remaining().map(\.id)
+            countWaitingLater(current: p.id)
             await sync(p.id)
             if signInNeeded { break }
         }
@@ -383,6 +385,29 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Drag to reorder the SoundCloud playlists in the sidebar. "Sync All" goes top to bottom.
+    func movePlaylists(from source: IndexSet, to destination: Int) {
+        var ids = syncedPlaylists.filter(\.isFromSoundCloud).map(\.id)
+        ids.move(fromOffsets: source, toOffset: destination)
+        savePlaylistOrder(ids)
+    }
+
+    /// "Download This First": to the top of the list (next up if a sync is running).
+    func moveToTop(_ id: String) {
+        var ids = syncedPlaylists.filter(\.isFromSoundCloud).map(\.id)
+        guard let i = ids.firstIndex(of: id), i > 0 else { return }
+        ids.insert(ids.remove(at: i), at: 0)
+        savePlaylistOrder(ids)
+    }
+
+    private func savePlaylistOrder(_ ids: [String]) {
+        try? store.setPlaylistOrder(ids)
+        reload()
+        if !syncQueue.isEmpty {
+            syncQueue = syncedPlaylists.filter { $0.isFromSoundCloud && syncQueue.contains($0.id) }.map(\.id)
+        }
+    }
+
     /// Tracks in the playlists still to come in this "Sync All", not counting ones the current playlist will get.
     private func countWaitingLater(current playlistID: String) {
         guard !syncQueue.isEmpty else { waitingLater = 0; return }
@@ -470,7 +495,13 @@ final class AppModel: ObservableObject {
     func sync(_ playlistID: String, retryLocked: Bool = false) async {
         guard !syncing.contains(playlistID) else { return }
         syncing.insert(playlistID)
-        defer { syncing.remove(playlistID); progress[playlistID] = nil; reload() }
+        // Keep the Mac from going to sleep by itself while downloading (the screen can still turn off and lock).
+        let awake = ProcessInfo.processInfo.beginActivity(options: [.idleSystemSleepDisabled, .suddenTerminationDisabled],
+                                                          reason: "Downloading your playlists")
+        defer {
+            ProcessInfo.processInfo.endActivity(awake)
+            syncing.remove(playlistID); progress[playlistID] = nil; reload()
+        }
         do {
             try await engine.sync(playlistID: playlistID, retryLocked: retryLocked)
             if signInNeeded, Keychain.load(.soundcloud) != nil { signInNeeded = false }

@@ -223,6 +223,15 @@ public final class LibraryStore: Sendable {
         try db.read { try PlaylistRecord.order(Column("sortIndex"), Column("title")).fetchAll($0) }
     }
 
+    /// Puts these playlists in this order (the sidebar's, and the order "Sync All" downloads them in).
+    public func setPlaylistOrder(_ ids: [String]) throws {
+        try db.write { db in
+            for (i, id) in ids.enumerated() {
+                try db.execute(sql: "UPDATE playlist SET sortIndex = ? WHERE id = ?", arguments: [i, id])
+            }
+        }
+    }
+
     public func upsert(_ p: PlaylistRecord) throws {
         try db.write { try p.save($0) }
     }
