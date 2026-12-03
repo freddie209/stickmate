@@ -56,5 +56,14 @@
       <description><![CDATA[<p>Long DJ sets now download properly (a broken half-finished download is started again). Review Matches shows which playlist each song is in, and a Wrong button skips a song that isn't right. A bar across the window while syncing shows the playlist, progress and time left.</p>]]></description>
       <enclosure url="https://github.com/freddie209/stickmate/releases/download/v0.1.5/Stickmate-0.1.5.dmg" sparkle:edSignature="zMREkzmxEollZ+R8LqMuP5cM8ThXf4tfomiGz7QYJer6zHKlVlxyeSnk/1BSwhK/3QUrzxsCsDCk8Zb1vzDrAg==" length="53003254" type="application/octet-stream"/>
     </item>
+    <item>
+      <title>Stickmate 0.1.6</title>
+      <pubDate>Thu, 03 Dec 2026 23:48:04 +0000</pubDate>
+      <sparkle:version>40</sparkle:version>
+      <sparkle:shortVersionString>0.1.6</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[<p>Choose the order playlists download in: drag them in the sidebar, or right-click → Download This First. Your Mac no longer goes to sleep by itself while Stickmate is syncing (the screen can still turn off and lock).</p>]]></description>
+      <enclosure url="https://github.com/freddie209/stickmate/releases/download/v0.1.6/Stickmate-0.1.6.dmg" sparkle:edSignature="npk75OBfc7vV9y//9HoJGTVERoJqlHkCP1KRczLlrJqe3/M/Z8D+N/sdridx502TFjoMk2d2k6ewGjmn38fxCA==" length="52994909" type="application/octet-stream"/>
+    </item>
   </channel>
 </rss>
