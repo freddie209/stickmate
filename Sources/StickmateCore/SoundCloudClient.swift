@@ -128,11 +128,22 @@ public struct SoundCloudClient: Sendable {
             base += ["--config-locations", url.path]
         }
         defer { if let configFile { try? FileManager.default.removeItem(at: configFile) } }
+        let out: ProcessRunner.Output
         do {
-            return try await ProcessRunner.run(exe, base + args)
+            out = try await ProcessRunner.run(exe, base + args)
         } catch StickmateError.processFailed(_, let code, let message) {
             throw Self.friendly(code: code, message: message)
         }
+        // yt-dlp doesn't fail when SoundCloud rejects the sign-in: it carries on as a guest, and
+        // tracks then look "preview only". Stop and ask to reconnect instead.
+        if configFile != nil, Self.signInRejected(stderr: out.stderr) { throw StickmateError.notSignedIn }
+        return out
+    }
+
+    /// yt-dlp's warning that SoundCloud didn't accept the saved sign-in.
+    static func signInRejected(stderr: String) -> Bool {
+        let m = stderr.lowercased()
+        return m.contains("authorization token is invalid") || (m.contains("continuing as guest") && m.contains("token"))
     }
 
     /// Turns yt-dlp's errors into something a DJ can act on.
@@ -141,6 +152,7 @@ public struct SoundCloudClient: Sendable {
         if m.contains("certificate_verify_failed") || m.contains("certificate verify failed") {
             return .trackUnavailable("This Wi-Fi is blocking SoundCloud (it's checking secure connections, like a school or work filter). Switch to your phone's hotspot or home Wi-Fi, then try again.")
         }
+        if signInRejected(stderr: message) { return .notSignedIn }     // checked first: as a guest, more fails
         if m.contains("404") || m.contains("not found") || m.contains("unable to download json") && m.contains("404") {
             return .trackUnavailable("This track has been deleted or made private on SoundCloud.")
         }
