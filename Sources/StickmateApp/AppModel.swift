@@ -70,6 +70,11 @@ final class AppModel: ObservableObject {
     // Auto-sync status (for the menu bar)
     @Published var signInNeeded = false
     @Published var currentSyncTitle: String?
+    /// Playlists still to sync in this "Sync All" (after the current one).
+    private var syncQueue: [String] = []
+    @Published private(set) var eta = DownloadETA()
+    /// New tracks still to download in the playlists after the current one ("Sync All").
+    @Published private(set) var waitingLater = 0
     var lastSync: Date? { lastAutoSyncStamp > 0 ? Date(timeIntervalSince1970: lastAutoSyncStamp) : nil }
     var nextSync: Date? {
         guard syncIntervalHours > 0 else { return nil }
@@ -143,11 +148,18 @@ final class AppModel: ObservableObject {
         guard syncing.isEmpty else { return }
         lastAutoSyncStamp = Date().timeIntervalSince1970
         if myMusicFolderURL != nil { await engine.refreshMyMusicFolder() }
-        for p in syncedPlaylists where p.isFromSoundCloud {
+        let ids = syncedPlaylists.filter(\.isFromSoundCloud).map(\.id)
+        syncQueue = ids
+        for (i, id) in ids.enumerated() {
+            guard let p = playlists.first(where: { $0.id == id }), p.isSynced else { continue }
             currentSyncTitle = p.title
+            syncQueue = Array(ids.dropFirst(i + 1))
+            countWaitingLater(current: id)
             await sync(p.id)
             if signInNeeded { break }
         }
+        syncQueue = []
+        waitingLater = 0
         currentSyncTitle = nil
         _ = try? await engine.purgeRemovedBin()
         reload()
@@ -348,8 +360,33 @@ final class AppModel: ObservableObject {
         switch change {
         case .playlists, .track: scheduleReload()
         case .working(let id, let on): if on { working.insert(id) } else { working.remove(id) }
-        case .progress(let pid, let done, let total): progress[pid] = (done, total)
+        case .progress(let pid, let done, let total):
+            if done > (progress[pid]?.done ?? 0) { eta.trackFinished() }
+            progress[pid] = (done, total)
         }
+    }
+
+    /// Tracks in the playlists still to come in this "Sync All", not counting ones the current playlist will get.
+    private func countWaitingLater(current playlistID: String) {
+        guard !syncQueue.isEmpty else { waitingLater = 0; return }
+        let current = Set((try? store.trackIDs(in: playlistID)) ?? [])
+        var seen = Set<String>()
+        var later: [TrackRecord] = []
+        for id in syncQueue {
+            for t in (try? store.tracks(in: id)) ?? [] where !current.contains(t.id) && seen.insert(t.id).inserted { later.append(t) }
+        }
+        waitingLater = DownloadETA.waitingToDownload(later)
+    }
+
+    /// Tracks left to download right now: the current playlist(s), plus later ones in "Sync All".
+    var tracksLeftToDownload: Int {
+        progress.values.reduce(0) { $0 + max($1.total - $1.done, 0) } + waitingLater
+    }
+
+    /// "About 25 min left", once a few tracks have downloaded. nil when not downloading.
+    var timeLeftText: String? {
+        guard !syncing.isEmpty, !progress.isEmpty else { return nil }
+        return eta.timeLeft(remaining: tracksLeftToDownload)
     }
 
     var visibleTracks: [TrackRecord] {

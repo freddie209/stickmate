@@ -92,6 +92,11 @@ struct MenuBarView: View {
                     if let id = model.playlists.first(where: { $0.title == title })?.id, let p = model.progress[id] {
                         ProgressView(value: Double(p.done), total: Double(max(p.total, 1)))
                         Text("\(p.done) of \(p.total) new tracks").font(.caption).foregroundStyle(.secondary)
+                        if let left = model.timeLeftText {
+                            let n = model.tracksLeftToDownload
+                            Text("\(left) · \(n) track\(n == 1 ? "" : "s") to go\(model.currentSyncTitle != nil && model.waitingLater > 0 ? " in all playlists" : "")")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
                     } else {
                         ProgressView().progressViewStyle(.linear)
                     }

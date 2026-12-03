@@ -88,6 +88,9 @@ struct MainView: View {
         if case .playlist(let id) = model.selection, let p = model.progress[id] {
             s += " · downloading \(p.done) of \(p.total)"
         }
+        if let left = model.timeLeftText {
+            s += " · \(left.prefix(1).lowercased() + left.dropFirst())"
+        }
         return s
     }
 
