@@ -65,5 +65,14 @@
       <description><![CDATA[<p>Choose the order playlists download in: drag them in the sidebar, or right-click → Download This First. Your Mac no longer goes to sleep by itself while Stickmate is syncing (the screen can still turn off and lock).</p>]]></description>
       <enclosure url="https://github.com/freddie209/stickmate/releases/download/v0.1.6/Stickmate-0.1.6.dmg" sparkle:edSignature="npk75OBfc7vV9y//9HoJGTVERoJqlHkCP1KRczLlrJqe3/M/Z8D+N/sdridx502TFjoMk2d2k6ewGjmn38fxCA==" length="52994909" type="application/octet-stream"/>
     </item>
+    <item>
+      <title>Stickmate 0.1.7</title>
+      <pubDate>Fri, 04 Dec 2026 00:12:08 +0000</pubDate>
+      <sparkle:version>42</sparkle:version>
+      <sparkle:shortVersionString>0.1.7</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[<p>Important fix: songs from SoundCloud were downloading but not being saved (the audio tool inside Stickmate couldn't read BPM and key). They now save properly. If BPM/key ever can't be read, the song is kept anyway.</p>]]></description>
+      <enclosure url="https://github.com/freddie209/stickmate/releases/download/v0.1.7/Stickmate-0.1.7.dmg" sparkle:edSignature="9Lwv8QSzyI39y6cVk7dUX/OSlprjIGQ4aTHjMt8EKAQguF/Xc9z1leQP7cKgISJuZUKspATxdn4fPgudOBf9Bw==" length="52988991" type="application/octet-stream"/>
+    </item>
   </channel>
 </rss>
