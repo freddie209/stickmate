@@ -18,6 +18,19 @@ if [ -n "$SPARKLE" ]; then mkdir -p "$APP/Contents/Frameworks" && cp -R "$SPARKL
 [ -f Resources/AppIcon.icns ] && cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 # Self-contained ffmpeg/ffprobe (scripts/build-ffmpeg.sh) and yt-dlp.
 for t in ffmpeg ffprobe; do [ -x build-deps/out/bin/$t ] && cp build-deps/out/bin/$t "$APP/Contents/Resources/bin/$t"; done
+# Check the bundled ffmpeg can do every job Stickmate gives it, on a real sound, before shipping.
+if [ -x "$APP/Contents/Resources/bin/ffmpeg" ]; then
+  FF="$APP/Contents/Resources/bin/ffmpeg"; FP="$APP/Contents/Resources/bin/ffprobe"; T=$(mktemp -d)
+  say -o "$T/in.aiff" "Stickmate check one two" 
+  fail() { echo "Bundled ffmpeg can't $1 — fix scripts/build-ffmpeg.sh, then run it again." >&2; rm -rf "$T"; exit 1; }
+  [ "$("$FF" -v error -nostdin -i "$T/in.aiff" -vn -ac 1 -ar 44100 -f f32le pipe:1 | wc -c)" -gt 1000 ] || fail "decode audio for BPM/key (f32le)"
+  "$FF" -v error -nostdin -y -i "$T/in.aiff" -c:a libmp3lame -b:a 320k "$T/out.mp3" || fail "make MP3s"
+  "$FF" -v error -nostdin -y -i "$T/in.aiff" -c:a aac -b:a 256k "$T/out.m4a" || fail "make M4As"
+  "$FF" -v error -nostdin -y -i "$T/out.m4a" -map 0:a:0 -c:a copy "$T/copy.m4a" || fail "copy M4A audio"
+  "$FF" -v error -nostdin -y -i "$T/in.aiff" -c:a pcm_s24be "$T/out.aiff" || fail "make AIFFs"
+  "$FP" -v error -show_entries format=duration -of csv=p=0 "$T/out.mp3" | grep -q . || fail "read lengths (ffprobe)"
+  rm -rf "$T"; echo "Bundled ffmpeg checked OK"
+fi
 YT="$HOME/Library/Application Support/Stickmate/bin/yt-dlp"
 [ -x "$YT" ] && cp "$YT" "$APP/Contents/Resources/bin/yt-dlp"
 # Bundle the rekordbox helper if it's been built.

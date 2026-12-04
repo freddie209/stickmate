@@ -136,8 +136,15 @@ public struct TrackProcessor: Sendable {
             track.quality = quality
             let plan = OutputPlan.decide(source: quality, keepLosslessAsAIFF: settings.keepLosslessAsAIFF)
 
-            // 3. Analyse BPM + key from the downloaded audio.
-            let analysis = try await media.analyse(downloaded)
+            // 3. Analyse BPM + key from the downloaded audio. If that fails, keep the track anyway —
+            //    rekordbox works out BPM and key itself when it analyses the track.
+            let analysis: (bpm: Double?, key: MusicalKey?)
+            do {
+                analysis = try await media.analyse(downloaded)
+            } catch {
+                analysis = (nil, nil)
+                log("BPM/key couldn't be read for \(parsed.artist) – \(parsed.title): \(error.localizedDescription)")
+            }
             track.bpm = analysis.bpm
             track.key = analysis.key
 

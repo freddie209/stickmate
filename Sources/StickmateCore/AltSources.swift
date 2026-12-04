@@ -98,7 +98,8 @@ extension TrackProcessor {
             if quality.codec == .wav, probe.codecName == "pcm_aiff" { quality.codec = .aiff }
             track.quality = quality
             let plan = OutputPlan.decide(source: quality, keepLosslessAsAIFF: settings.keepLosslessAsAIFF)
-            let analysis = try await media.analyse(file)
+            // BPM/key are a bonus: if they can't be read, keep the track (rekordbox analyses it anyway).
+            let analysis = (try? await media.analyse(file)) ?? (bpm: nil, key: nil)
             track.bpm = analysis.bpm
             track.key = analysis.key
             let work = settings.workDirectory
