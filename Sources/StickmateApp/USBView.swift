@@ -260,6 +260,7 @@ struct USBView: View {
                 Image(systemName: ok ? "checkmark.circle.fill" : "exclamationmark.circle.fill").foregroundStyle(ok ? .green : .orange)
                 Text(message).fixedSize(horizontal: false, vertical: true)
                 Spacer()
+                Button("Close") { usb.step = .idle }.keyboardShortcut(.cancelAction)
                 if ok { Button("Eject") { usb.eject(volume) }.buttonStyle(.borderedProminent) }
                 else if usb.mode(volume) == .rekordbox { Button("Check Again") { Task { await usb.check(volume) } } }
             }
