@@ -74,5 +74,14 @@
       <description><![CDATA[<p>Important fix: songs from SoundCloud were downloading but not being saved (the audio tool inside Stickmate couldn't read BPM and key). They now save properly. If BPM/key ever can't be read, the song is kept anyway.</p>]]></description>
       <enclosure url="https://github.com/freddie209/stickmate/releases/download/v0.1.7/Stickmate-0.1.7.dmg" sparkle:edSignature="9Lwv8QSzyI39y6cVk7dUX/OSlprjIGQ4aTHjMt8EKAQguF/Xc9z1leQP7cKgISJuZUKspATxdn4fPgudOBf9Bw==" length="52988991" type="application/octet-stream"/>
     </item>
+    <item>
+      <title>Stickmate 0.1.8</title>
+      <pubDate>Fri, 04 Dec 2026 20:51:20 +0000</pubDate>
+      <sparkle:version>44</sparkle:version>
+      <sparkle:shortVersionString>0.1.8</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[<p>The USB check box now has a Close button (or press Esc), so you're never stuck behind it.</p>]]></description>
+      <enclosure url="https://github.com/freddie209/stickmate/releases/download/v0.1.8/Stickmate-0.1.8.dmg" sparkle:edSignature="XDWUyyQTSkW8pJHtUCU3Y2Jluw+5MqINwCqxJ+ouHxyuuIe9FH2+gZ6kp/rAu/oVFGleuGoi83pENqF51qqACA==" length="52985833" type="application/octet-stream"/>
+    </item>
   </channel>
 </rss>
